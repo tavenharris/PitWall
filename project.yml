@@ -1,0 +1,68 @@
+name: PitWallSpatial
+options:
+  bundleIdPrefix: com.pitwallspatial
+  deploymentTarget:
+    visionOS: "26.0"
+  xcodeVersion: "27.3"
+  createIntermediateGroups: true
+  defaultConfig: Debug
+
+packages:
+  PitWallSpatialCore:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "7"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+    ENABLE_PREVIEWS: "YES"
+    DEAD_CODE_STRIPPING: "YES"
+
+targets:
+  PitWallSpatial:
+    type: application
+    platform: visionOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources/SpatialTrack
+      - path: Sources/UI
+      - path: Sources/VideoPlayer
+      - path: Sources/App
+        excludes:
+          - "**/*.md"
+      - path: Sources/App/Resources
+        buildPhase: resources
+    dependencies:
+      - package: PitWallSpatialCore
+        product: PitWallShared
+      - package: PitWallSpatialCore
+        product: PitWallDataEngine
+    settings:
+      base:
+        PRODUCT_NAME: PitWallSpatial
+        PRODUCT_BUNDLE_IDENTIFIER: com.pitwallspatial.app
+        INFOPLIST_FILE: Sources/App/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SDKROOT: xros
+        SUPPORTED_PLATFORMS: "xros xrsimulator"
+        SUPPORTS_MACCATALYST: "NO"
+        SWIFT_EMIT_LOC_STRINGS: "YES"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+
+schemes:
+  PitWallSpatial:
+    build:
+      targets:
+        PitWallSpatial: all
+    run:
+      config: Debug
+    archive:
+      config: Release

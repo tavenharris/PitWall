@@ -1,0 +1,482 @@
+import Foundation
+import PitWallShared
+import simd
+
+/// Builds a rich `TimingSnapshot` at any playback or live timestamp from OpenF1 streams,
+/// circuit centerline geometry, and the interpolated `TelemetryRingBuffer`.
+public enum TimingSnapshotBuilder: Sendable {
+    private static let sectorEpsilon: TimeInterval = 1e-6
+
+    public static func build(
+        at timestamp: Date,
+        drivers: [DriverInfo],
+        laps: [OpenF1Lap],
+        stints: [OpenF1Stint],
+        pitStops: [OpenF1Pit],
+        raceControl: [OpenF1RaceControl],
+        circuit: CircuitLayout?,
+        ringBuffer: TelemetryRingBuffer,
+        totalLapsOverride: Int? = nil,
+        maxMessages: Int = 20
+    ) -> TimingSnapshot {
+        // 1. Filter laps started by `timestamp` (keep laps without dateStart for static fixtures).
+        var lapsByDriver: [Int: [OpenF1Lap]] = [:]
+        var maxLapInDataset = 0
+        var validLapDurations: [TimeInterval] = []
+
+        for lap in laps {
+            maxLapInDataset = max(maxLapInDataset, lap.lapNumber)
+            if let duration = lap.lapDuration, duration.isFinite, duration > 10.0, duration < 600.0 {
+                validLapDurations.append(duration)
+            }
+            if let start = lap.dateStart, start > timestamp {
+                continue
+            }
+            lapsByDriver[lap.driverNumber, default: []].append(lap)
+        }
+
+        for key in lapsByDriver.keys {
+            lapsByDriver[key]?.sort { $0.lapNumber < $1.lapNumber }
+        }
+
+        // 2. Compute session-best (purple) and per-driver personal-best (green) sectors & lap times.
+        var sessionBestS1: TimeInterval?
+        var sessionBestS2: TimeInterval?
+        var sessionBestS3: TimeInterval?
+        var personalBestS1: [Int: TimeInterval] = [:]
+        var personalBestS2: [Int: TimeInterval] = [:]
+        var personalBestS3: [Int: TimeInterval] = [:]
+        var personalBestLap: [Int: TimeInterval] = [:]
+
+        for (driverNumber, driverLaps) in lapsByDriver {
+            for lap in driverLaps {
+                if let s1 = lap.durationSector1, s1 > 0 {
+                    sessionBestS1 = minOpt(sessionBestS1, s1)
+                    personalBestS1[driverNumber] = minOpt(personalBestS1[driverNumber], s1)
+                }
+                if let s2 = lap.durationSector2, s2 > 0 {
+                    sessionBestS2 = minOpt(sessionBestS2, s2)
+                    personalBestS2[driverNumber] = minOpt(personalBestS2[driverNumber], s2)
+                }
+                if let s3 = lap.durationSector3, s3 > 0 {
+                    sessionBestS3 = minOpt(sessionBestS3, s3)
+                    personalBestS3[driverNumber] = minOpt(personalBestS3[driverNumber], s3)
+                }
+                if let lapDur = lap.lapDuration, lapDur > 0 {
+                    personalBestLap[driverNumber] = minOpt(personalBestLap[driverNumber], lapDur)
+                }
+            }
+        }
+
+        // 3. Precompute track arc-length table for fractional lap progress.
+        let trackArc = TrackArcTable(points: circuit?.trackPoints ?? [])
+        let estimatedLapSeconds = median(of: validLapDurations) ?? 90.0
+
+        // 4. Index stints & pit stops up to `timestamp`.
+        var stintsByDriver: [Int: [OpenF1Stint]] = [:]
+        for stint in stints {
+            stintsByDriver[stint.driverNumber, default: []].append(stint)
+        }
+        for key in stintsByDriver.keys {
+            stintsByDriver[key]?.sort { $0.stintNumber < $1.stintNumber }
+        }
+
+        var pitCountsByDriver: [Int: Int] = [:]
+        var driversCurrentlyInPit: Set<Int> = []
+        for pit in pitStops where pit.date <= timestamp {
+            pitCountsByDriver[pit.driverNumber, default: 0] += 1
+            let pitWindow = max(pit.pitDuration ?? 20.0, 5.0)
+            if timestamp <= pit.date.addingTimeInterval(pitWindow) {
+                driversCurrentlyInPit.insert(pit.driverNumber)
+            }
+        }
+
+        // 5. Gather per-driver timing inputs.
+        struct DriverProgressRecord {
+            let driverNumber: Int
+            let lapNumber: Int
+            let progressScore: Double
+            let hasLapOrTrackData: Bool
+            let lastLapTime: TimeInterval?
+            let bestLapTime: TimeInterval?
+            let isInPit: Bool
+            let pitStops: Int
+        }
+
+        let orderedDriverNumbers: [Int]
+        if !drivers.isEmpty {
+            orderedDriverNumbers = drivers.map(\.driverNumber)
+        } else {
+            orderedDriverNumbers = Array(Set(lapsByDriver.keys).union(ringBuffer.driverNumbers)).sorted()
+        }
+
+        var progressRecords: [DriverProgressRecord] = []
+        progressRecords.reserveCapacity(orderedDriverNumbers.count)
+
+        var sectorTimesByDriver: [Int: DriverSectorTimes] = [:]
+        var tireCompoundByDriver: [Int: TireInfo] = [:]
+        var miniSectorsByDriver: [Int: [[MiniSectorStatus]]] = [:]
+        var globalCurrentLap = 0
+
+        for driverNumber in orderedDriverNumbers {
+            let driverLaps = lapsByDriver[driverNumber] ?? []
+            let activeLap = driverLaps.last
+            let driverLapNumber = activeLap?.lapNumber ?? (driverLaps.isEmpty ? 0 : 1)
+            globalCurrentLap = max(globalCurrentLap, driverLapNumber)
+
+            // Sector times & purple/green/yellow statuses.
+            let s1Lap = driverLaps.last(where: { ($0.durationSector1 ?? 0) > 0 })
+            let s2Lap = driverLaps.last(where: { ($0.durationSector2 ?? 0) > 0 })
+            let s3Lap = driverLaps.last(where: { ($0.durationSector3 ?? 0) > 0 })
+
+            let s1 = s1Lap?.durationSector1
+            let s2 = s2Lap?.durationSector2
+            let s3 = s3Lap?.durationSector3
+
+            sectorTimesByDriver[driverNumber] = DriverSectorTimes(
+                s1: s1,
+                s2: s2,
+                s3: s3,
+                s1Status: sectorStatus(value: s1, personalBest: personalBestS1[driverNumber], sessionBest: sessionBestS1),
+                s2Status: sectorStatus(value: s2, personalBest: personalBestS2[driverNumber], sessionBest: sessionBestS2),
+                s3Status: sectorStatus(value: s3, personalBest: personalBestS3[driverNumber], sessionBest: sessionBestS3)
+            )
+
+            // Mini-sectors from active lap (or most recent lap that contains segments).
+            if let segLap = driverLaps.last(where: {
+                !($0.segmentsSector1 ?? []).isEmpty ||
+                !($0.segmentsSector2 ?? []).isEmpty ||
+                !($0.segmentsSector3 ?? []).isEmpty
+            }) {
+                miniSectorsByDriver[driverNumber] = segLap.decodedMiniSectors
+            } else {
+                miniSectorsByDriver[driverNumber] = [[], [], []]
+            }
+
+            // Active tire compound & lap age.
+            let effectiveLap = max(driverLapNumber, 1)
+            if let driverStints = stintsByDriver[driverNumber],
+               let stint = activeStint(from: driverStints, atLap: effectiveLap) {
+                let startLap = stint.lapStart ?? effectiveLap
+                let baseAge = stint.tyreAgeAtStart ?? 0
+                let ageLaps = baseAge + max(0, effectiveLap - startLap)
+                tireCompoundByDriver[driverNumber] = TireInfo(
+                    compound: TireCompound.from(openF1Compound: stint.compound),
+                    ageLaps: ageLaps,
+                    stintNumber: stint.stintNumber
+                )
+            }
+
+            // Track progress fraction for classification ordering & live gaps.
+            let pos = ringBuffer.interpolatedPosition(for: driverNumber, at: timestamp)
+            let trackFraction: Double? = pos.flatMap { trackArc.fraction(for: $0) }
+            let completedLapBase = Double(max(driverLapNumber - 1, 0))
+            let hasData = activeLap != nil || trackFraction != nil
+            let progressScore: Double
+            if let trackFraction {
+                progressScore = completedLapBase + trackFraction
+            } else if activeLap != nil {
+                // Estimate fraction from elapsed time in current lap if position unavailable.
+                if let start = activeLap?.dateStart {
+                    let elapsed = max(0, timestamp.timeIntervalSince(start))
+                    progressScore = completedLapBase + min(elapsed / estimatedLapSeconds, 0.999)
+                } else {
+                    progressScore = completedLapBase
+                }
+            } else {
+                progressScore = -1.0
+            }
+
+            let lastLapTime = driverLaps.last(where: { ($0.lapDuration ?? 0) > 0 })?.lapDuration
+            let pitOutNow = (activeLap?.isPitOutLap == true) &&
+                (activeLap?.dateStart.map { timestamp.timeIntervalSince($0) < 12.0 } ?? false)
+            let isInPit = driversCurrentlyInPit.contains(driverNumber) || pitOutNow
+
+            progressRecords.append(
+                DriverProgressRecord(
+                    driverNumber: driverNumber,
+                    lapNumber: driverLapNumber,
+                    progressScore: progressScore,
+                    hasLapOrTrackData: hasData,
+                    lastLapTime: lastLapTime,
+                    bestLapTime: personalBestLap[driverNumber],
+                    isInPit: isInPit,
+                    pitStops: pitCountsByDriver[driverNumber] ?? 0
+                )
+            )
+        }
+
+        // 6. Sort classification P1..PN and compute gaps/intervals.
+        let sortedRecords = progressRecords.sorted { lhs, rhs in
+            if lhs.hasLapOrTrackData != rhs.hasLapOrTrackData {
+                return lhs.hasLapOrTrackData && !rhs.hasLapOrTrackData
+            }
+            if abs(lhs.progressScore - rhs.progressScore) > 1e-6 {
+                return lhs.progressScore > rhs.progressScore
+            }
+            if let lBest = lhs.bestLapTime, let rBest = rhs.bestLapTime, abs(lBest - rBest) > 1e-6 {
+                return lBest < rBest
+            }
+            return lhs.driverNumber < rhs.driverNumber
+        }
+
+        var positions: [DriverTimingEntry] = []
+        positions.reserveCapacity(sortedRecords.count)
+        var intervals: [Int: TimeInterval?] = [:]
+        intervals.reserveCapacity(sortedRecords.count)
+
+        let leaderProgress = sortedRecords.first?.progressScore ?? 0
+
+        for (index, record) in sortedRecords.enumerated() {
+            let posNumber = index + 1
+            let gapText: String
+            let intervalText: String
+            let intervalSeconds: TimeInterval?
+
+            if index == 0 {
+                gapText = "LEADER"
+                intervalText = "—"
+                intervalSeconds = nil
+            } else if !record.hasLapOrTrackData {
+                gapText = "—"
+                intervalText = "—"
+                intervalSeconds = nil
+            } else {
+                let lapDeltaFromLeader = max(0, leaderProgress - record.progressScore)
+                if lapDeltaFromLeader >= 1.0 {
+                    let lapsDown = Int(floor(lapDeltaFromLeader))
+                    gapText = "+\(lapsDown) LAP\(lapsDown == 1 ? "" : "S")"
+                } else {
+                    let gapSec = lapDeltaFromLeader * estimatedLapSeconds
+                    gapText = TimingFormatter.formatInterval(gapSec)
+                }
+
+                let aheadProgress = sortedRecords[index - 1].progressScore
+                let lapDeltaFromAhead = max(0, aheadProgress - record.progressScore)
+                if lapDeltaFromAhead >= 1.0 {
+                    let lapsBehind = Int(floor(lapDeltaFromAhead))
+                    intervalText = "+\(lapsBehind) LAP\(lapsBehind == 1 ? "" : "S")"
+                    intervalSeconds = nil
+                } else {
+                    let sec = lapDeltaFromAhead * estimatedLapSeconds
+                    intervalText = TimingFormatter.formatInterval(sec)
+                    intervalSeconds = sec
+                }
+            }
+
+            intervals[record.driverNumber] = intervalSeconds
+            positions.append(
+                DriverTimingEntry(
+                    driverNumber: record.driverNumber,
+                    position: posNumber,
+                    gapToLeader: gapText,
+                    intervalText: intervalText,
+                    lastLapTime: record.lastLapTime,
+                    bestLapTime: record.bestLapTime,
+                    isInPit: record.isInPit,
+                    isRetired: false,
+                    pitStops: record.pitStops
+                )
+            )
+        }
+
+        // 7. Reconstruct global flag status, per-marshal-sector flags, and recent FIA messages.
+        let (globalFlag, sectorFlags, recentMessages) = evaluateRaceControl(
+            raceControl,
+            at: timestamp,
+            circuit: circuit,
+            maxMessages: maxMessages
+        )
+
+        let maxStintLapEnd = stints.compactMap(\.lapEnd).max() ?? 0
+        let totalLaps = totalLapsOverride ?? max(globalCurrentLap, max(maxLapInDataset, maxStintLapEnd))
+
+        return TimingSnapshot(
+            timestamp: timestamp,
+            lapNumber: globalCurrentLap,
+            totalLaps: totalLaps,
+            positions: positions,
+            intervals: intervals,
+            sectorTimes: sectorTimesByDriver,
+            tireCompound: tireCompoundByDriver,
+            miniSectors: miniSectorsByDriver,
+            flagStatus: globalFlag,
+            sectorFlags: sectorFlags,
+            activeMessages: recentMessages
+        )
+    }
+
+    // MARK: - Helpers
+
+    private static func evaluateRaceControl(
+        _ messages: [OpenF1RaceControl],
+        at timestamp: Date,
+        circuit: CircuitLayout?,
+        maxMessages: Int
+    ) -> (TrackFlagStatus, [Int: TrackFlagStatus], [RaceControlMessage]) {
+        var sectorFlags: [Int: TrackFlagStatus] = [:]
+        if let sectors = circuit?.marshalSectors {
+            for sector in sectors {
+                sectorFlags[sector.number] = .green
+            }
+        }
+
+        let visibleChronological = messages
+            .filter { $0.date <= timestamp }
+            .sorted { $0.date < $1.date }
+
+        var globalFlag: TrackFlagStatus = .green
+
+        for msg in visibleChronological {
+            let rawFlag = (msg.flag ?? "").uppercased()
+            let upperCat = (msg.category ?? "").uppercased()
+            let upperScope = (msg.scope ?? "").uppercased()
+            let upperText = (msg.message ?? "").uppercased()
+
+            let isFlagRelevant = !rawFlag.isEmpty
+                || upperCat.contains("SAFETYCAR")
+                || upperCat.contains("FLAG")
+                || upperText.contains("SAFETY CAR")
+                || upperText.contains("VIRTUAL SAFETY CAR")
+                || upperText.contains("VSC")
+                || upperText.contains("GREEN LIGHT")
+                || upperText.contains("TRACK CLEAR")
+                || upperText.contains("RED FLAG")
+
+            guard isFlagRelevant else { continue }
+
+            let parsed = TrackFlagStatus.from(openF1Flag: msg.flag, category: msg.category, message: msg.message)
+            let isClearMessage = rawFlag.contains("CLEAR")
+                || rawFlag == "GREEN"
+                || upperText.contains("GREEN LIGHT")
+                || upperText.contains("TRACK CLEAR")
+
+            // Sector-scoped flag (must not overwrite unrelated global states like Safety Car).
+            if upperScope == "SECTOR" || msg.sector != nil {
+                if let sectorNumber = msg.sector {
+                    if isClearMessage {
+                        sectorFlags[sectorNumber] = .green
+                    } else if parsed == .yellow || parsed == .doubleYellow || parsed == .red {
+                        sectorFlags[sectorNumber] = parsed
+                    }
+                }
+                continue
+            }
+
+            // Track-wide / global flag transitions.
+            if upperText.contains("VSC ENDING") || upperText.contains("VIRTUAL SAFETY CAR ENDING") {
+                globalFlag = .green
+            } else if upperText.contains("SAFETY CAR IN THIS LAP") {
+                globalFlag = .yellow
+            } else if isClearMessage {
+                globalFlag = .green
+                for key in sectorFlags.keys {
+                    sectorFlags[key] = .green
+                }
+            } else if parsed == .red
+                || parsed == .safetyCar
+                || parsed == .virtualSafetyCar
+                || parsed == .chequered
+                || parsed == .yellow
+                || parsed == .doubleYellow {
+                globalFlag = parsed
+            }
+        }
+
+        let recentMessages = visibleChronological
+            .reversed()
+            .prefix(max(maxMessages, 0))
+            .map { $0.toRaceControlMessage() }
+
+        return (globalFlag, sectorFlags, Array(recentMessages))
+    }
+
+    private static func activeStint(from sortedStints: [OpenF1Stint], atLap lap: Int) -> OpenF1Stint? {
+        if let exact = sortedStints.last(where: { stint in
+            let start = stint.lapStart ?? 1
+            if let end = stint.lapEnd {
+                return lap >= start && lap <= end
+            }
+            return lap >= start
+        }) {
+            return exact
+        }
+        return sortedStints.last(where: { ($0.lapStart ?? 1) <= lap }) ?? sortedStints.first
+    }
+
+    private static func sectorStatus(
+        value: TimeInterval?,
+        personalBest: TimeInterval?,
+        sessionBest: TimeInterval?
+    ) -> SectorStatus {
+        guard let value, value > 0 else { return .none }
+        if let sessionBest, value <= sessionBest + sectorEpsilon {
+            return .purple
+        }
+        if let personalBest, value <= personalBest + sectorEpsilon {
+            return .green
+        }
+        return .yellow
+    }
+
+    private static func minOpt(_ a: TimeInterval?, _ b: TimeInterval) -> TimeInterval {
+        guard let a else { return b }
+        return min(a, b)
+    }
+
+    private static func median(of values: [TimeInterval]) -> TimeInterval? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        let mid = sorted.count / 2
+        if sorted.count % 2 == 0 {
+            return (sorted[mid - 1] + sorted[mid]) * 0.5
+        }
+        return sorted[mid]
+    }
+}
+
+// MARK: - Closed-Loop Arc-Length Lookup
+
+private struct TrackArcTable {
+    let points: [SIMD2<Float>]
+    let cumulative: [Double]
+    let totalLength: Double
+
+    init(points: [SIMD3<Float>]) {
+        guard points.count >= 2 else {
+            self.points = []
+            self.cumulative = []
+            self.totalLength = 0
+            return
+        }
+
+        let xy = points.map { SIMD2<Float>($0.x, $0.y) }
+        var cum = Array(repeating: 0.0, count: xy.count)
+        var total = 0.0
+        for i in 1..<xy.count {
+            total += Double(simd_distance(xy[i - 1], xy[i]))
+            cum[i] = total
+        }
+        total += Double(simd_distance(xy[xy.count - 1], xy[0]))
+
+        self.points = xy
+        self.cumulative = cum
+        self.totalLength = total
+    }
+
+    func fraction(for rawPoint: SIMD3<Float>) -> Double? {
+        guard !points.isEmpty, totalLength > 1e-4 else { return nil }
+        let p = SIMD2<Float>(rawPoint.x, rawPoint.y)
+        var bestIdx = 0
+        var bestDistSq = Float.greatestFiniteMagnitude
+        for i in points.indices {
+            let d = points[i] - p
+            let d2 = simd_length_squared(d)
+            if d2 < bestDistSq {
+                bestDistSq = d2
+                bestIdx = i
+            }
+        }
+        return min(max(cumulative[bestIdx] / totalLength, 0.0), 0.999999)
+    }
+}

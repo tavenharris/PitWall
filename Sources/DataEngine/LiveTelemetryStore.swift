@@ -1,0 +1,606 @@
+import Foundation
+import Observation
+import PitWallShared
+import simd
+
+/// Concrete `@Observable` `@MainActor` telemetry store powering RealityKit, SwiftUI, and VideoPlayer views.
+///
+/// Supports:
+/// - Instant offline playback via `loadBundledDemo(from:)` / `loadBundledDemo(data:)`
+/// - Historical replay (2024–2026) via `refreshSessions(year:)` and `loadSession(_:)`
+/// - Live ingestion via `LiveTelemetryTransport` with configurable `-90s...0s` broadcast delay buffer
+/// - O(log n) lock-protected spline interpolation suitable for 90fps frame queries without SwiftUI churn
+@MainActor
+@Observable
+public final class LiveTelemetryStore: TelemetryStore {
+    public var circuit: CircuitLayout?
+    public var drivers: [DriverInfo] = []
+    public var selectedDriverNumber: Int?
+    public var timingSnapshot: TimingSnapshot = .empty
+    public var syncClock: SyncClockState
+    public var availableSessions: [SessionSummary] = []
+    public var selectedSession: SessionSummary?
+    public var isLoading: Bool = false
+    public var statusMessage: String?
+    public var errorMessage: String?
+    public var videoSyncOffset: TimeInterval = 0
+    public var latestFramesByDriver: [Int: TelemetryFrame] = [:]
+
+    /// When `true`, replay playback loops seamlessly back to `sessionStartTime` upon reaching `sessionEndTime`.
+    @ObservationIgnored public var loopsReplay: Bool
+    /// Minimum interval between `TimingSnapshotBuilder.build(...)` updates during tick advances (~5 Hz).
+    @ObservationIgnored public var timingRebuildInterval: TimeInterval = 0.2
+
+    @ObservationIgnored private let openF1Client: OpenF1Client
+    @ObservationIgnored private let circuitClient: MultiViewerCircuitClient
+    @ObservationIgnored private let liveTransport: LiveTelemetryTransport
+    @ObservationIgnored private let ringBuffer: TelemetryRingBuffer
+
+    @ObservationIgnored private var laps: [OpenF1Lap] = []
+    @ObservationIgnored private var stints: [OpenF1Stint] = []
+    @ObservationIgnored private var pitStops: [OpenF1Pit] = []
+    @ObservationIgnored private var raceControl: [OpenF1RaceControl] = []
+    @ObservationIgnored private var cachedDemoSample: BundledDemoSample?
+    @ObservationIgnored private var liveTask: Task<Void, Never>?
+    @ObservationIgnored private var windowFetchTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionGeneration: Int = 0
+    @ObservationIgnored private var loadedWindows: [ClosedRange<Date>] = []
+    @ObservationIgnored private var isBufferingWindow: Bool = false
+    @ObservationIgnored private var lastPrefetchCheckTime: Date = .distantPast
+    @ObservationIgnored private var timingRebuildAccumulator: TimeInterval = 0
+    @ObservationIgnored private var driversByNumber: [Int: DriverInfo] = [:]
+
+    public init(
+        openF1Client: OpenF1Client = OpenF1Client(),
+        circuitClient: MultiViewerCircuitClient = MultiViewerCircuitClient(),
+        liveTransport: LiveTelemetryTransport = OpenF1LiveClient(),
+        ringBuffer: TelemetryRingBuffer = TelemetryRingBuffer(),
+        loopsReplay: Bool = true
+    ) {
+        self.openF1Client = openF1Client
+        self.circuitClient = circuitClient
+        self.liveTransport = liveTransport
+        self.ringBuffer = ringBuffer
+        self.loopsReplay = loopsReplay
+        self.syncClock = SyncClockState(
+            playbackMode: .replay(sessionKey: PitWallConstants.demoSessionKey),
+            currentPlaybackTime: Date(),
+            sessionStartTime: Date(),
+            sessionEndTime: Date().addingTimeInterval(120),
+            delayOffsetSeconds: 0.0,
+            isPlaying: false,
+            playbackRate: 1.0
+        )
+    }
+
+    // MARK: - Offline Demo Loading
+
+    /// Loads a bundled `BundledDemoSample` JSON file from disk and starts offline replay immediately.
+    public func loadBundledDemo(from url: URL) throws {
+        let data = try Data(contentsOf: url)
+        try loadBundledDemo(data: data)
+    }
+
+    /// Decodes a `BundledDemoSample` JSON payload and populates the store for offline replay.
+    public func loadBundledDemo(data: Data) throws {
+        stopLiveMode()
+        errorMessage = nil
+
+        let decoder = OpenF1DateParser.makeDecoder()
+        let sample = try decoder.decode(BundledDemoSample.self, from: data)
+        applyDemoSample(sample)
+    }
+
+    private func applyDemoSample(_ sample: BundledDemoSample) {
+        cachedDemoSample = sample
+        selectedSession = sample.session
+        circuit = sample.circuit
+        setDrivers(sample.drivers)
+
+        if !availableSessions.contains(where: { $0.sessionKey == sample.session.sessionKey }) {
+            availableSessions.insert(sample.session, at: 0)
+        }
+
+        laps = sample.laps
+        stints = sample.stints
+        pitStops = sample.pitStops
+        raceControl = sample.raceControl
+
+        ringBuffer.clear()
+        ringBuffer.appendLocations(sample.locationSamples)
+        ringBuffer.appendCarData(sample.carDataSamples)
+        sessionGeneration += 1
+        windowFetchTask?.cancel()
+        windowFetchTask = nil
+
+        let bufferRange = ringBuffer.timeRange
+        let start = bufferRange?.lowerBound ?? sample.session.dateStart
+        let end = max(bufferRange?.upperBound ?? sample.session.dateEnd, start.addingTimeInterval(1))
+        loadedWindows = [start...end]
+
+        syncClock = SyncClockState(
+            playbackMode: .replay(sessionKey: sample.session.sessionKey),
+            currentPlaybackTime: start,
+            sessionStartTime: start,
+            sessionEndTime: end,
+            delayOffsetSeconds: 0.0,
+            isPlaying: true,
+            playbackRate: 1.0
+        )
+        videoSyncOffset = 0
+        timingRebuildAccumulator = 0
+
+        if let current = selectedDriverNumber, driversByNumber[current] == nil {
+            selectedDriverNumber = nil
+        }
+
+        statusMessage = "Demo loaded — \(sample.session.displayTitle)"
+        refreshSnapshotsNow()
+    }
+
+    // MARK: - TelemetryStore Queries
+
+    public func interpolatedPosition(for driverNumber: Int, at timestamp: Date) -> SIMD3<Float>? {
+        ringBuffer.interpolatedPosition(for: driverNumber, at: timestamp)
+    }
+
+    public func latestFrame(for driverNumber: Int, at timestamp: Date) -> TelemetryFrame? {
+        ringBuffer.frame(for: driverNumber, at: timestamp)
+    }
+
+    public func driver(for driverNumber: Int) -> DriverInfo? {
+        driversByNumber[driverNumber]
+    }
+
+    // MARK: - Playback & Selection Controls
+
+    public func selectDriver(_ driverNumber: Int?) {
+        if let driverNumber, driversByNumber[driverNumber] == nil {
+            selectedDriverNumber = nil
+            return
+        }
+        selectedDriverNumber = driverNumber
+    }
+
+    public func togglePlayPause() {
+        syncClock.isPlaying.toggle()
+    }
+
+    public func seek(to timestamp: Date) {
+        let clamped: Date
+        if syncClock.sessionEndTime > syncClock.sessionStartTime {
+            clamped = min(max(timestamp, syncClock.sessionStartTime), syncClock.sessionEndTime)
+        } else {
+            clamped = timestamp
+        }
+        syncClock.currentPlaybackTime = clamped
+        refreshSnapshotsNow()
+        if case .replay = syncClock.playbackMode, selectedSession?.isDemo != true {
+            let effectiveTarget = syncClock.effectiveTimestamp()
+            scheduleWindowBufferingIfNeeded(around: effectiveTarget, prioritizeCancelExisting: true)
+        }
+    }
+
+    public func setDelayOffset(_ seconds: TimeInterval) {
+        syncClock.delayOffsetSeconds = SyncClockState.clampDelay(seconds)
+        refreshSnapshotsNow()
+    }
+
+    public func syncToBroadcast(delay: TimeInterval) {
+        setDelayOffset(delay)
+        statusMessage = "Synced to broadcast (\(TimingFormatter.formatDelay(syncClock.delayOffsetSeconds)))"
+    }
+
+    public func alignToVideoTimestamp(_ videoTimestamp: Date) {
+        switch syncClock.playbackMode {
+        case .live:
+            let rawOffset = videoTimestamp.timeIntervalSince(Date())
+            videoSyncOffset = rawOffset
+            syncClock.delayOffsetSeconds = SyncClockState.clampDelay(rawOffset)
+            refreshSnapshotsNow()
+        case .replay:
+            videoSyncOffset = videoTimestamp.timeIntervalSince(syncClock.currentPlaybackTime)
+            let desiredPlayback = videoTimestamp.addingTimeInterval(-syncClock.delayOffsetSeconds)
+            if syncClock.sessionEndTime > syncClock.sessionStartTime,
+               desiredPlayback >= syncClock.sessionStartTime,
+               desiredPlayback <= syncClock.sessionEndTime {
+                syncClock.currentPlaybackTime = desiredPlayback
+            } else {
+                syncClock.delayOffsetSeconds = 0.0
+                seek(to: videoTimestamp)
+                return
+            }
+            refreshSnapshotsNow()
+        }
+        statusMessage = "Aligned telemetry clock to video feed"
+    }
+
+    public func advanceClock(by deltaSeconds: TimeInterval) {
+        guard deltaSeconds.isFinite, deltaSeconds > 0 else { return }
+
+        switch syncClock.playbackMode {
+        case .replay:
+            if syncClock.isPlaying {
+                let duration = syncClock.sessionEndTime.timeIntervalSince(syncClock.sessionStartTime)
+                var next = syncClock.currentPlaybackTime.addingTimeInterval(deltaSeconds * syncClock.playbackRate)
+                if duration > 0 && next > syncClock.sessionEndTime {
+                    if loopsReplay {
+                        let overflow = next.timeIntervalSince(syncClock.sessionStartTime)
+                            .truncatingRemainder(dividingBy: duration)
+                        next = syncClock.sessionStartTime.addingTimeInterval(overflow)
+                    } else {
+                        next = syncClock.sessionEndTime
+                        syncClock.isPlaying = false
+                    }
+                }
+                syncClock.currentPlaybackTime = next
+            }
+        case .live:
+            break
+        }
+
+        let target = syncClock.effectiveTimestamp()
+        latestFramesByDriver = ringBuffer.frames(at: target)
+
+        timingRebuildAccumulator += deltaSeconds
+        if timingRebuildAccumulator >= timingRebuildInterval {
+            timingRebuildAccumulator = 0
+            rebuildTimingSnapshot(at: target)
+        }
+
+        // Continuously pre-buffer upcoming telemetry chunks for full-length historical replays.
+        if case .replay = syncClock.playbackMode,
+           syncClock.isPlaying,
+           selectedSession?.isDemo != true {
+            let now = Date()
+            if now.timeIntervalSince(lastPrefetchCheckTime) >= 1.5 {
+                lastPrefetchCheckTime = now
+                scheduleWindowBufferingIfNeeded(around: target, lookaheadSeconds: 45.0, prioritizeCancelExisting: false)
+            }
+        }
+    }
+
+    // MARK: - Historical Session Loading
+
+    public func refreshSessions(year: Int) async {
+        isLoading = true
+        errorMessage = nil
+        statusMessage = "Fetching \(year) sessions..."
+        defer { isLoading = false }
+
+        do {
+            let fetched = try await openF1Client.fetchSessions(year: year)
+            var summaries = fetched
+                .map { $0.toSessionSummary() }
+                .sorted { $0.dateStart > $1.dateStart }
+
+            if let demo = cachedDemoSample?.session,
+               !summaries.contains(where: { $0.sessionKey == demo.sessionKey }) {
+                summaries.insert(demo, at: 0)
+            }
+            availableSessions = summaries
+            statusMessage = "Loaded \(summaries.count) sessions"
+        } catch {
+            errorMessage = error.localizedDescription
+            statusMessage = "Failed to fetch sessions"
+        }
+    }
+
+    public func loadSession(_ session: SessionSummary) async {
+        stopLiveMode()
+        windowFetchTask?.cancel()
+        windowFetchTask = nil
+        sessionGeneration += 1
+        let activeGeneration = sessionGeneration
+        loadedWindows = []
+        errorMessage = nil
+
+        if session.isDemo, let demo = cachedDemoSample, demo.session.sessionKey == session.sessionKey {
+            applyDemoSample(demo)
+            return
+        }
+
+        isLoading = true
+        statusMessage = "Loading \(session.displayTitle)..."
+        defer { isLoading = false }
+
+        do {
+            // Load circuit geometry (cached on disk after first fetch), falling back across nearby years.
+            var loadedCircuit: CircuitLayout?
+            var candidateYears: [Int] = []
+            for y in [session.year, max(session.year - 1, 2023), 2024] where !candidateYears.contains(y) {
+                candidateYears.append(y)
+            }
+            var lastCircuitError: Error?
+            for candidateYear in candidateYears {
+                do {
+                    loadedCircuit = try await circuitClient.fetchCircuit(
+                        circuitKey: session.circuitKey,
+                        year: candidateYear
+                    )
+                    break
+                } catch {
+                    lastCircuitError = error
+                }
+            }
+            guard let loadedCircuit else {
+                throw lastCircuitError ?? OpenF1Error.missingData("No circuit geometry for key \(session.circuitKey)")
+            }
+
+            let fetchedDrivers = try await openF1Client.fetchDrivers(sessionKey: session.sessionKey)
+            let fetchedLaps = try await openF1Client.fetchLaps(sessionKey: session.sessionKey)
+            let fetchedStints = try await openF1Client.fetchStints(sessionKey: session.sessionKey)
+            let fetchedPits = try await openF1Client.fetchPitStops(sessionKey: session.sessionKey)
+            let fetchedRC = try await openF1Client.fetchRaceControl(sessionKey: session.sessionKey)
+
+            guard activeGeneration == sessionGeneration else { return }
+
+            let fullStart = session.dateStart
+            let fullEnd = max(session.dateEnd, fullStart.addingTimeInterval(120.0))
+            let fullDuration = fullEnd.timeIntervalSince(fullStart)
+            let initialSpan = min(fullDuration, 180.0)
+
+            // Prefer starting at green-flag racing (lap 2, or first valid lap start) so cars are immediately moving,
+            // while exposing the FULL session timeline (0:00 ... 2:00:00+) for scrubbing and video sync!
+            let lapStartCandidate = fetchedLaps
+                .compactMap { lap -> (Int, Date)? in
+                    guard let date = lap.dateStart, date >= fullStart, date <= fullEnd else { return nil }
+                    return (lap.lapNumber, date)
+                }
+                .sorted { $0.0 < $1.0 }
+            let preferredStart = lapStartCandidate.first(where: { $0.0 >= 2 })?.1
+                ?? lapStartCandidate.first?.1
+                ?? fullStart
+            let windowStart = min(preferredStart, max(fullStart, fullEnd.addingTimeInterval(-initialSpan)))
+            let windowEnd = min(fullEnd, windowStart.addingTimeInterval(initialSpan))
+
+            var fetchedLocations = try await openF1Client.fetchChunkedLocations(
+                sessionKey: session.sessionKey,
+                from: windowStart,
+                to: windowEnd,
+                chunkDurationSeconds: 30.0
+            )
+            var activeStart = windowStart
+            var activeEnd = windowEnd
+
+            // Fall back to raw session start if the lap-aligned slice returned no location packets.
+            if fetchedLocations.isEmpty && windowStart != fullStart {
+                activeStart = fullStart
+                activeEnd = min(fullEnd, fullStart.addingTimeInterval(initialSpan))
+                fetchedLocations = try await openF1Client.fetchChunkedLocations(
+                    sessionKey: session.sessionKey,
+                    from: activeStart,
+                    to: activeEnd,
+                    chunkDurationSeconds: 30.0
+                )
+            }
+
+            let fetchedCarData = try await openF1Client.fetchChunkedCarData(
+                sessionKey: session.sessionKey,
+                from: activeStart,
+                to: activeEnd,
+                chunkDurationSeconds: 30.0
+            )
+
+            guard activeGeneration == sessionGeneration else { return }
+
+            selectedSession = session
+            circuit = loadedCircuit
+            setDrivers(fetchedDrivers.map { $0.toDriverInfo() })
+            laps = fetchedLaps
+            stints = fetchedStints
+            pitStops = fetchedPits
+            raceControl = fetchedRC
+
+            ringBuffer.clear()
+            ringBuffer.appendLocations(fetchedLocations)
+            ringBuffer.appendCarData(fetchedCarData)
+            loadedWindows = [activeStart...activeEnd]
+
+            syncClock = SyncClockState(
+                playbackMode: .replay(sessionKey: session.sessionKey),
+                currentPlaybackTime: activeStart,
+                sessionStartTime: fullStart,
+                sessionEndTime: fullEnd,
+                delayOffsetSeconds: 0.0,
+                isPlaying: true,
+                playbackRate: 1.0
+            )
+            videoSyncOffset = 0
+            timingRebuildAccumulator = 0
+
+            if let current = selectedDriverNumber, driversByNumber[current] == nil {
+                selectedDriverNumber = nil
+            }
+
+            refreshSnapshotsNow()
+            statusMessage = "Loaded \(session.displayTitle) (full timeline ready — streams telemetry on demand)"
+        } catch {
+            errorMessage = error.localizedDescription
+            statusMessage = "Failed to load session"
+        }
+    }
+
+    // MARK: - On-Demand Sliding-Window Telemetry Buffering
+
+    /// Ensures OpenF1 telemetry (`location` + `car_data`) is buffered around `timestamp`
+    /// so scrubbing anywhere inside a full 2-hour race works smoothly without fetching the whole race upfront.
+    public func ensureWindowLoaded(around timestamp: Date, radiusBefore: TimeInterval = 30.0, radiusAfter: TimeInterval = 150.0) async {
+        guard let session = selectedSession, !session.isDemo else { return }
+        guard case .replay = syncClock.playbackMode else { return }
+
+        let clampedCenter = min(max(timestamp, syncClock.sessionStartTime), syncClock.sessionEndTime)
+        let desiredStart = max(syncClock.sessionStartTime, clampedCenter.addingTimeInterval(-radiusBefore))
+        let desiredEnd = min(syncClock.sessionEndTime, clampedCenter.addingTimeInterval(radiusAfter))
+        guard desiredEnd > desiredStart else { return }
+        guard !isWindowCovered(desiredStart...desiredEnd) else { return }
+
+        let generation = sessionGeneration
+        isBufferingWindow = true
+        let elapsedMin = Int(desiredStart.timeIntervalSince(syncClock.sessionStartTime)) / 60
+        let elapsedSec = Int(desiredStart.timeIntervalSince(syncClock.sessionStartTime)) % 60
+        statusMessage = String(format: "Buffering telemetry %02d:%02d…", elapsedMin, elapsedSec)
+
+        defer {
+            if generation == sessionGeneration {
+                isBufferingWindow = false
+            }
+        }
+
+        do {
+            let locs = try await openF1Client.fetchChunkedLocations(
+                sessionKey: session.sessionKey,
+                from: desiredStart,
+                to: desiredEnd,
+                chunkDurationSeconds: 30.0
+            )
+            guard generation == sessionGeneration, !Task.isCancelled else { return }
+            let cars = try await openF1Client.fetchChunkedCarData(
+                sessionKey: session.sessionKey,
+                from: desiredStart,
+                to: desiredEnd,
+                chunkDurationSeconds: 30.0
+            )
+            guard generation == sessionGeneration, !Task.isCancelled else { return }
+
+            ringBuffer.appendLocations(locs)
+            ringBuffer.appendCarData(cars)
+            recordLoadedWindow(desiredStart...desiredEnd)
+            refreshSnapshotsNow()
+            statusMessage = "Loaded \(session.displayTitle)"
+        } catch {
+            guard generation == sessionGeneration, !Task.isCancelled else { return }
+            statusMessage = "Telemetry buffer failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func scheduleWindowBufferingIfNeeded(
+        around target: Date,
+        lookaheadSeconds: TimeInterval = 15.0,
+        prioritizeCancelExisting: Bool
+    ) {
+        guard let session = selectedSession, !session.isDemo else { return }
+        let checkRange = target...min(syncClock.sessionEndTime, target.addingTimeInterval(lookaheadSeconds))
+        guard !isWindowCovered(checkRange) else { return }
+
+        if isBufferingWindow {
+            guard prioritizeCancelExisting else { return }
+            windowFetchTask?.cancel()
+            windowFetchTask = nil
+        }
+
+        windowFetchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.ensureWindowLoaded(around: target, radiusBefore: 25.0, radiusAfter: 155.0)
+        }
+    }
+
+    private func isWindowCovered(_ range: ClosedRange<Date>) -> Bool {
+        loadedWindows.contains { existing in
+            existing.lowerBound <= range.lowerBound && existing.upperBound >= range.upperBound
+        }
+    }
+
+    private func recordLoadedWindow(_ newRange: ClosedRange<Date>) {
+        var all = loadedWindows + [newRange]
+        all.sort { $0.lowerBound < $1.lowerBound }
+        var merged: [ClosedRange<Date>] = []
+        for interval in all {
+            if let last = merged.last, interval.lowerBound <= last.upperBound.addingTimeInterval(2.0) {
+                merged[merged.count - 1] = last.lowerBound...max(last.upperBound, interval.upperBound)
+            } else {
+                merged.append(interval)
+            }
+        }
+        loadedWindows = merged
+    }
+
+    // MARK: - Live Mode Ingestion
+
+    public func startLiveMode(apiToken: String?) async {
+        stopLiveMode()
+        errorMessage = nil
+
+        await openF1Client.setAPIToken(apiToken)
+
+        syncClock.playbackMode = .live
+        syncClock.delayOffsetSeconds = SyncClockState.defaultLiveDelaySeconds
+        syncClock.isPlaying = true
+        statusMessage = "Connecting to live telemetry..."
+
+        let stream = liveTransport.connect(
+            sessionKey: selectedSession?.sessionKey,
+            apiToken: apiToken
+        )
+
+        liveTask = Task { [weak self] in
+            for await packet in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.handleLivePacket(packet)
+            }
+        }
+    }
+
+    /// Cancels any active live streaming connection.
+    public func stopLiveMode() {
+        liveTask?.cancel()
+        liveTask = nil
+        liveTransport.disconnect()
+    }
+
+    private func handleLivePacket(_ packet: LiveTelemetryPacket) {
+        switch packet {
+        case .location(let loc):
+            ringBuffer.appendLocation(loc)
+        case .carData(let car):
+            ringBuffer.appendCarData(car)
+        case .raceControl(let rc):
+            raceControl.append(rc)
+            refreshSnapshotsNow()
+        case .lap(let lap):
+            if let idx = laps.firstIndex(where: { $0.driverNumber == lap.driverNumber && $0.lapNumber == lap.lapNumber }) {
+                laps[idx] = lap
+            } else {
+                laps.append(lap)
+            }
+            rebuildTimingSnapshot(at: syncClock.effectiveTimestamp())
+        case .stint(let stint):
+            if let idx = stints.firstIndex(where: { $0.driverNumber == stint.driverNumber && $0.stintNumber == stint.stintNumber }) {
+                stints[idx] = stint
+            } else {
+                stints.append(stint)
+            }
+        case .pit(let pit):
+            pitStops.append(pit)
+        case .status(let text):
+            statusMessage = text
+        }
+    }
+
+    // MARK: - Private Snapshot Helpers
+
+    private func setDrivers(_ newDrivers: [DriverInfo]) {
+        drivers = newDrivers.sorted { $0.driverNumber < $1.driverNumber }
+        driversByNumber = Dictionary(uniqueKeysWithValues: drivers.map { ($0.driverNumber, $0) })
+    }
+
+    private func refreshSnapshotsNow() {
+        let target = syncClock.effectiveTimestamp()
+        latestFramesByDriver = ringBuffer.frames(at: target)
+        rebuildTimingSnapshot(at: target)
+        timingRebuildAccumulator = 0
+    }
+
+    private func rebuildTimingSnapshot(at target: Date) {
+        timingSnapshot = TimingSnapshotBuilder.build(
+            at: target,
+            drivers: drivers,
+            laps: laps,
+            stints: stints,
+            pitStops: pitStops,
+            raceControl: raceControl,
+            circuit: circuit,
+            ringBuffer: ringBuffer
+        )
+    }
+}

@@ -1,0 +1,487 @@
+import Foundation
+import os
+import PitWallDataEngine
+import PitWallShared
+import SwiftUI
+
+private let appLogger = Logger(subsystem: "com.pitwallspatial.app", category: "Lifecycle")
+
+@main
+struct PitWallSpatialApp: App {
+    @State private var store: LiveTelemetryStore
+    @State private var settings: AppSettingsStore
+    @State private var syncCoordinator: PlaybackSyncCoordinator
+    @State private var hasFetchedPastSeasons = false
+
+    private let catalogClient = F1TVCatalogClient()
+
+    @MainActor
+    init() {
+        let initialSettings = AppSettingsStore()
+        let liveStore = LiveTelemetryStore()
+        let coordinator = PlaybackSyncCoordinator(defaultURL: initialSettings.resolvedF1TVURL)
+
+        // Synchronously load the bundled Spa-Francorchamps demo before ANY scene renders so
+        // drivers, circuit geometry, and replay telemetry are immediately available everywhere.
+        Self.loadBundledDemo(into: liveStore)
+        coordinator.activeSession = liveStore.selectedSession
+
+        _store = State(initialValue: liveStore)
+        _settings = State(initialValue: initialSettings)
+        _syncCoordinator = State(initialValue: coordinator)
+    }
+
+    var body: some Scene {
+        // MARK: - Primary Race Hub Window (Opens Alone on Launch)
+        WindowGroup(id: PitWallConstants.raceHubWindowID) {
+            RaceHubSceneContainer(
+                store: store,
+                settings: settings,
+                syncCoordinator: syncCoordinator,
+                catalogClient: catalogClient
+            )
+            .task {
+                wireMasterTelemetrySync()
+                await prefetchPastSeasonsIfNeeded()
+            }
+        }
+        .defaultSize(width: 1080, height: 740)
+
+        // MARK: - OS-Enforced Singleton World Feed Window (Master Clock)
+        Window("F1 TV — World Feed", id: PitWallConstants.mainWorldFeedWindowID) {
+            SpatialVideoPlayerView(
+                config: .mainBroadcast(url: syncCoordinator.activeRaceVideoURL),
+                drivers: store.drivers,
+                syncCoordinator: syncCoordinator,
+                isMasterFeed: true,
+                onSyncVideoOffset: { wallClock, elapsed in
+                    syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed)
+                }
+            )
+            .frame(minWidth: 560, minHeight: 340)
+            .task {
+                wireMasterTelemetrySync()
+                await prefetchPastSeasonsIfNeeded()
+            }
+        }
+        .windowStyle(.plain)
+        .defaultSize(width: 820, height: 500)
+
+        // MARK: - 3D Volumetric Tabletop Circuit
+        WindowGroup(id: PitWallConstants.volumetricWindowID) {
+            TabletopSceneContainer(
+                store: store,
+                settings: settings,
+                syncCoordinator: syncCoordinator
+            )
+            .task {
+                wireMasterTelemetrySync()
+                await prefetchPastSeasonsIfNeeded()
+            }
+        }
+        .windowStyle(.volumetric)
+        .defaultSize(width: 1.25, height: 0.72, depth: 1.25, in: .meters)
+
+        // MARK: - Live Timing Tower Window
+        WindowGroup(id: PitWallConstants.timingTowerWindowID) {
+            TimingTowerSceneContainer(
+                store: store,
+                settings: settings,
+                syncCoordinator: syncCoordinator
+            )
+            .task {
+                wireMasterTelemetrySync()
+                await prefetchPastSeasonsIfNeeded()
+            }
+        }
+        .windowStyle(.plain)
+        .defaultSize(width: 580, height: 780)
+
+        // MARK: - Selected Driver Telemetry Inspector
+        WindowGroup(id: PitWallConstants.driverInspectorWindowID) {
+            DriverInspectorSceneContainer(
+                store: store,
+                settings: settings,
+                syncCoordinator: syncCoordinator
+            )
+            .task {
+                wireMasterTelemetrySync()
+                await prefetchPastSeasonsIfNeeded()
+            }
+        }
+        .windowStyle(.plain)
+        .defaultSize(width: 500, height: 640)
+
+        // MARK: - Multi-Window Driver Onboards & Custom Streams (Followers)
+        WindowGroup(id: PitWallConstants.videoFeedWindowID, for: VideoFeedConfig.self) { $config in
+            let resolvedConfig = config ?? .mainBroadcast(url: syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL))
+            SpatialVideoPlayerView(
+                config: resolvedConfig,
+                drivers: store.drivers,
+                syncCoordinator: syncCoordinator,
+                isMasterFeed: false,
+                onSyncVideoOffset: { wallClock, elapsed in
+                    syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed)
+                }
+            )
+            .frame(minWidth: 560, minHeight: 340)
+            .task {
+                wireMasterTelemetrySync()
+                await prefetchPastSeasonsIfNeeded()
+            }
+        }
+        .windowStyle(.plain)
+        .defaultSize(width: 820, height: 500)
+
+        // MARK: - Settings Window
+        WindowGroup(id: PitWallConstants.settingsWindowID) {
+            SettingsSceneContainer(store: store, settings: settings)
+        }
+        .defaultSize(width: 540, height: 620)
+    }
+
+    // MARK: - Shared Bootstrap & Master Sync
+
+    @MainActor
+    private static func loadBundledDemo(into store: LiveTelemetryStore) {
+        guard store.circuit == nil else { return }
+        guard let url = Bundle.main.url(forResource: "SampleRaceData", withExtension: "json") else {
+            appLogger.error("Bundled SampleRaceData.json resource not found in app bundle.")
+            store.errorMessage = "Bundled SampleRaceData.json resource not found."
+            return
+        }
+        do {
+            try store.loadBundledDemo(from: url)
+            if store.selectedDriverNumber == nil,
+               let leaderNumber = store.timingSnapshot.positions.first?.driverNumber ?? store.drivers.first?.driverNumber {
+                store.selectDriver(leaderNumber)
+            }
+            appLogger.notice("Loaded bundled Spa demo: \(store.drivers.count, privacy: .public) drivers.")
+        } catch {
+            appLogger.error("Failed to decode SampleRaceData.json: \(error.localizedDescription, privacy: .public)")
+            store.errorMessage = "Failed to load bundled demo data: \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func wireMasterTelemetrySync() {
+        syncCoordinator.onMasterSyncTelemetry = { [weak store] wallClock, elapsed, isPlaying in
+            guard let store else { return }
+            _ = syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed, into: store, isPlaying: isPlaying)
+        }
+    }
+
+    @MainActor
+    private func prefetchPastSeasonsIfNeeded() async {
+        guard !hasFetchedPastSeasons else { return }
+        hasFetchedPastSeasons = true
+
+        appLogger.notice("Prefetching OpenF1 historical sessions (2026 -> 2025 fallback)...")
+        await store.refreshSessions(year: 2026)
+        if !store.availableSessions.contains(where: { !$0.isDemo }) {
+            appLogger.notice("No 2026 sessions returned; falling back to 2025 season.")
+            await store.refreshSessions(year: 2025)
+        }
+    }
+
+    @MainActor
+    private func syncTelemetry(
+        wallClock: Date?,
+        elapsedVideoSeconds: TimeInterval,
+        into targetStore: LiveTelemetryStore? = nil,
+        isPlaying: Bool? = nil
+    ) -> String {
+        let activeStore = targetStore ?? store
+        guard !activeStore.drivers.isEmpty else {
+            appLogger.warning("Sync ignored: no telemetry session/drivers currently loaded.")
+            return "Load a session first (no drivers)"
+        }
+
+        if let wallClock {
+            activeStore.alignToVideoTimestamp(wallClock)
+            if let isPlaying {
+                activeStore.syncClock.isPlaying = isPlaying
+            }
+            appLogger.notice("Aligned telemetry via wall-clock timestamp: \(wallClock.ISO8601Format(), privacy: .public)")
+            return "Synced (Wall-Clock)"
+        }
+
+        switch activeStore.syncClock.playbackMode {
+        case .live:
+            return "Live sync needs HLS program-date-time"
+        case .replay:
+            let duration = max(activeStore.syncClock.sessionEndTime.timeIntervalSince(activeStore.syncClock.sessionStartTime), 1.0)
+            let isDemo = activeStore.selectedSession?.isDemo == true
+            let clampedOffset: TimeInterval
+            let labelPrefix: String
+            if isDemo && elapsedVideoSeconds > duration {
+                clampedOffset = max(0, elapsedVideoSeconds).truncatingRemainder(dividingBy: duration)
+                labelPrefix = "Demo (2m cap) @"
+            } else {
+                clampedOffset = min(max(0, elapsedVideoSeconds), duration)
+                labelPrefix = "Synced Replay @"
+            }
+            let target = activeStore.syncClock.sessionStartTime.addingTimeInterval(clampedOffset)
+            activeStore.setDelayOffset(0.0)
+            activeStore.seek(to: target)
+            if let isPlaying {
+                activeStore.syncClock.isPlaying = isPlaying
+            }
+            let totalSec = Int(clampedOffset)
+            let formatted = totalSec >= 3600
+                ? String(format: "%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+                : String(format: "%02d:%02d", totalSec / 60, totalSec % 60)
+            appLogger.notice("Aligned replay to video elapsed \(elapsedVideoSeconds, format: .fixed(precision: 2))s -> clamped \(clampedOffset, format: .fixed(precision: 2))s (isDemo=\(isDemo, privacy: .public), duration=\(duration, format: .fixed(precision: 0))s)")
+            return "\(labelPrefix) \(formatted)"
+        }
+    }
+}
+
+// MARK: - Scene Containers
+
+private struct RaceHubSceneContainer: View {
+    let store: LiveTelemetryStore
+    let settings: AppSettingsStore
+    let syncCoordinator: PlaybackSyncCoordinator
+    let catalogClient: F1TVCatalogClient
+
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        RaceHubView(
+            store: store,
+            syncCoordinator: syncCoordinator,
+            onSelectRace: { session in
+                await launchRace(session)
+            },
+            onOpenWorldFeed: {
+                openWindow(id: PitWallConstants.mainWorldFeedWindowID)
+            },
+            onOpenTrackVolume: {
+                openWindow(id: PitWallConstants.volumetricWindowID)
+            },
+            onOpenTimingTower: {
+                openWindow(id: PitWallConstants.timingTowerWindowID)
+            },
+            onOpenInspector: {
+                openWindow(id: PitWallConstants.driverInspectorWindowID)
+            },
+            onOpenOnboard: { driver in
+                let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
+                openWindow(
+                    id: PitWallConstants.videoFeedWindowID,
+                    value: VideoFeedConfig.driverOnboard(driver: driver, url: raceURL)
+                )
+            },
+            onOpenSettings: {
+                openWindow(id: PitWallConstants.settingsWindowID)
+            }
+        )
+    }
+
+    @MainActor
+    private func launchRace(_ session: SessionSummary) async {
+        // Resolve best F1 TV URL: saved bookmark -> public catalog match -> search fallback.
+        let resolvedURL: URL
+        let isDirect: Bool
+
+        if !session.isDemo, let saved = syncCoordinator.savedVideoURL(for: session.sessionKey) {
+            resolvedURL = saved
+            isDirect = PlaybackSyncCoordinator.isDirectF1TVDetailURL(saved)
+            appLogger.notice("Using bookmarked F1 TV URL for session \(session.sessionKey): \(saved.absoluteString, privacy: .public)")
+        } else if let catalogMatch = await catalogClient.resolveRaceURL(for: session) {
+            resolvedURL = catalogMatch.url
+            isDirect = true
+            appLogger.notice("Resolved F1 TV catalog match '\(catalogMatch.title, privacy: .public)' -> \(catalogMatch.url.absoluteString, privacy: .public)")
+        } else {
+            resolvedURL = F1TVCatalogClient.archiveFallbackURL(for: session)
+            isDirect = false
+            appLogger.notice("No direct catalog match for \(session.displayTitle, privacy: .public); opening F1 TV archive fallback.")
+        }
+
+        syncCoordinator.activateRace(session, videoURL: resolvedURL, isDirectVideoURL: isDirect)
+
+        // Open toggled companion windows immediately, while loading OpenF1 telemetry in parallel.
+        if syncCoordinator.openWorldFeedOnLaunch {
+            openWindow(id: PitWallConstants.mainWorldFeedWindowID)
+        }
+        if syncCoordinator.openTrackVolumeOnLaunch {
+            openWindow(id: PitWallConstants.volumetricWindowID)
+        }
+        if syncCoordinator.openTimingTowerOnLaunch {
+            openWindow(id: PitWallConstants.timingTowerWindowID)
+        }
+        if syncCoordinator.openInspectorOnLaunch {
+            openWindow(id: PitWallConstants.driverInspectorWindowID)
+        }
+
+        await store.loadSession(session)
+    }
+}
+
+private struct TabletopSceneContainer: View {
+    let store: LiveTelemetryStore
+    let settings: AppSettingsStore
+    let syncCoordinator: PlaybackSyncCoordinator
+
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        TabletopTrackView(store: store) { tappedDriver in
+            if tappedDriver != nil {
+                openWindow(id: PitWallConstants.driverInspectorWindowID)
+            }
+        }
+        .ornament(
+            visibility: .visible,
+            attachmentAnchor: .scene(.top),
+            contentAlignment: .bottom
+        ) {
+            RaceControlBannerView(
+                messages: store.timingSnapshot.activeMessages,
+                flagStatus: store.timingSnapshot.flagStatus
+            )
+            .padding(.bottom, 12)
+        }
+        .ornament(
+            visibility: .visible,
+            attachmentAnchor: .scene(.bottom),
+            contentAlignment: .top
+        ) {
+            SyncControlOrnamentView(
+                store: store,
+                onOpenTimingTower: {
+                    openWindow(id: PitWallConstants.timingTowerWindowID)
+                },
+                onOpenInspector: {
+                    openWindow(id: PitWallConstants.driverInspectorWindowID)
+                },
+                onOpenMainFeed: {
+                    openWindow(id: PitWallConstants.mainWorldFeedWindowID)
+                },
+                onOpenSettings: {
+                    openWindow(id: PitWallConstants.settingsWindowID)
+                }
+            )
+            .padding(.top, 10)
+        }
+    }
+}
+
+private struct TimingTowerSceneContainer: View {
+    let store: LiveTelemetryStore
+    let settings: AppSettingsStore
+    let syncCoordinator: PlaybackSyncCoordinator
+
+    @Environment(\.openWindow) private var openWindow
+    @State private var showingVideoLauncher = false
+
+    var body: some View {
+        TimingTowerView(
+            store: store,
+            onOpenInspector: { _ in
+                openWindow(id: PitWallConstants.driverInspectorWindowID)
+            },
+            onOpenOnboard: { driver in
+                let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
+                openWindow(
+                    id: PitWallConstants.videoFeedWindowID,
+                    value: VideoFeedConfig.driverOnboard(driver: driver, url: raceURL)
+                )
+            }
+        )
+        .ornament(
+            visibility: .visible,
+            attachmentAnchor: .scene(.bottom),
+            contentAlignment: .top
+        ) {
+            HStack(spacing: 10) {
+                Button {
+                    openWindow(id: PitWallConstants.raceHubWindowID)
+                } label: {
+                    Label("Race Hub", systemImage: "rectangle.stack.badge.play")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .hoverEffect(.highlight)
+
+                Button {
+                    openWindow(id: PitWallConstants.volumetricWindowID)
+                } label: {
+                    Label("3D Track", systemImage: "cube.transparent")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .hoverEffect(.highlight)
+
+                Button {
+                    openWindow(id: PitWallConstants.mainWorldFeedWindowID)
+                } label: {
+                    Label("World Feed", systemImage: "tv")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .hoverEffect(.highlight)
+
+                Button {
+                    showingVideoLauncher = true
+                } label: {
+                    Label("Multi-Cam", systemImage: "rectangle.grid.2x2")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .hoverEffect(.highlight)
+                .popover(isPresented: $showingVideoLauncher) {
+                    VideoWindowLauncherView(
+                        drivers: store.drivers,
+                        f1TVBaseURL: syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
+                    )
+                    .frame(width: 440, height: 500)
+                }
+
+                Button {
+                    openWindow(id: PitWallConstants.driverInspectorWindowID)
+                } label: {
+                    Label("Telemetry", systemImage: "gauge.with.dots.needle.67percent")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .hoverEffect(.highlight)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .glassBackgroundEffect()
+        }
+    }
+}
+
+private struct DriverInspectorSceneContainer: View {
+    let store: LiveTelemetryStore
+    let settings: AppSettingsStore
+    let syncCoordinator: PlaybackSyncCoordinator
+
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        DriverTelemetryInspectorView(store: store) { driver in
+            let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
+            openWindow(
+                id: PitWallConstants.videoFeedWindowID,
+                value: VideoFeedConfig.driverOnboard(driver: driver, url: raceURL)
+            )
+        }
+    }
+}
+
+private struct SettingsSceneContainer: View {
+    let store: LiveTelemetryStore
+    let settings: AppSettingsStore
+
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        SettingsView(store: store, settings: settings) {
+            dismissWindow(id: PitWallConstants.settingsWindowID)
+        }
+    }
+}

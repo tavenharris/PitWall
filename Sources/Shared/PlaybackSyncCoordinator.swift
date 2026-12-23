@@ -1,0 +1,278 @@
+import Foundation
+import Observation
+
+/// Command emitted by the World Feed master clock to align all follower onboard windows and telemetry.
+public struct PlaybackSyncCommand: Equatable, Sendable {
+    public let generation: Int
+    public let targetElapsedSeconds: TimeInterval
+    public let isPlaying: Bool
+    public let wallClockTimestamp: Date?
+    public let issuedAt: Date
+
+    public init(
+        generation: Int,
+        targetElapsedSeconds: TimeInterval,
+        isPlaying: Bool,
+        wallClockTimestamp: Date?,
+        issuedAt: Date = Date()
+    ) {
+        self.generation = generation
+        self.targetElapsedSeconds = max(0, targetElapsedSeconds)
+        self.isPlaying = isPlaying
+        self.wallClockTimestamp = wallClockTimestamp
+        self.issuedAt = issuedAt
+    }
+}
+
+/// Shared `@Observable` coordinator linking the Race Hub, singleton World Feed (master clock),
+/// driver onboard windows (followers), and telemetry replay clock.
+@MainActor
+@Observable
+public final class PlaybackSyncCoordinator {
+    private enum StorageKeys {
+        static let raceVideoBookmarks = "pitwall.raceVideoBookmarks.v1"
+        static let openWorldFeed = "pitwall.hub.openWorldFeed"
+        static let openTrackVolume = "pitwall.hub.openTrackVolume"
+        static let openTimingTower = "pitwall.hub.openTimingTower"
+        static let openInspector = "pitwall.hub.openInspector"
+        static let autoSyncEnabled = "pitwall.sync.autoSyncEnabled"
+    }
+
+    /// Active race session selected from the Race Hub.
+    public var activeSession: SessionSummary?
+    /// Active URL driving the singleton World Feed and newly spawned driver onboard windows.
+    public var activeRaceVideoURL: URL
+    /// Incremented whenever the user launches a race in the Hub so the singleton World Feed loads the new URL.
+    public var activeRaceLoadGeneration: Int = 0
+    /// Whether `activeRaceVideoURL` is a resolved/bookmarked direct race video (`/detail/...`).
+    public var activeRaceURLIsDirect: Bool = false
+
+    // MARK: - Companion Window Toggles (Race Hub)
+
+    public var openWorldFeedOnLaunch: Bool {
+        didSet { defaults.set(openWorldFeedOnLaunch, forKey: StorageKeys.openWorldFeed) }
+    }
+    public var openTrackVolumeOnLaunch: Bool {
+        didSet { defaults.set(openTrackVolumeOnLaunch, forKey: StorageKeys.openTrackVolume) }
+    }
+    public var openTimingTowerOnLaunch: Bool {
+        didSet { defaults.set(openTimingTowerOnLaunch, forKey: StorageKeys.openTimingTower) }
+    }
+    public var openInspectorOnLaunch: Bool {
+        didSet { defaults.set(openInspectorOnLaunch, forKey: StorageKeys.openInspector) }
+    }
+
+    // MARK: - Master Clock State (Driven by World Feed)
+
+    public var autoSyncEnabled: Bool {
+        didSet { defaults.set(autoSyncEnabled, forKey: StorageKeys.autoSyncEnabled) }
+    }
+    public private(set) var masterElapsedSeconds: TimeInterval = 0
+    public private(set) var masterIsPlaying: Bool = false
+    public private(set) var masterWallClockTimestamp: Date?
+    public private(set) var masterLastUpdatedAt: Date = .distantPast
+    public private(set) var latestCommand: PlaybackSyncCommand?
+    public private(set) var hasMasterSignal: Bool = false
+
+    @ObservationIgnored
+    private let defaults: UserDefaults
+    @ObservationIgnored
+    private var bookmarkedURLsBySessionKey: [String: String] = [:]
+    @ObservationIgnored
+    private var commandGeneration: Int = 0
+    @ObservationIgnored
+    private var lastReportedElapsed: TimeInterval = 0
+    @ObservationIgnored
+    private var lastReportedPlaying: Bool = false
+    @ObservationIgnored
+    private var lastReportedAt: Date = .distantPast
+    @ObservationIgnored
+    public var onMasterSyncTelemetry: (@MainActor (Date?, TimeInterval, Bool) -> Void)?
+
+    public init(
+        defaultURL: URL = PitWallConstants.defaultF1TVURL,
+        defaults: UserDefaults = .standard
+    ) {
+        self.activeRaceVideoURL = defaultURL
+        self.defaults = defaults
+        self.bookmarkedURLsBySessionKey = (defaults.dictionary(forKey: StorageKeys.raceVideoBookmarks) as? [String: String]) ?? [:]
+        self.openWorldFeedOnLaunch = defaults.object(forKey: StorageKeys.openWorldFeed) as? Bool ?? true
+        self.openTrackVolumeOnLaunch = defaults.object(forKey: StorageKeys.openTrackVolume) as? Bool ?? true
+        self.openTimingTowerOnLaunch = defaults.object(forKey: StorageKeys.openTimingTower) as? Bool ?? true
+        self.openInspectorOnLaunch = defaults.object(forKey: StorageKeys.openInspector) as? Bool ?? false
+        self.autoSyncEnabled = defaults.object(forKey: StorageKeys.autoSyncEnabled) as? Bool ?? true
+    }
+
+    // MARK: - Race Selection & Bookmarking
+
+    /// Activates a race session and routes the singleton World Feed to `videoURL`.
+    public func activateRace(_ session: SessionSummary, videoURL: URL, isDirectVideoURL: Bool) {
+        activeSession = session
+        activeRaceVideoURL = videoURL
+        activeRaceURLIsDirect = isDirectVideoURL
+        activeRaceLoadGeneration += 1
+
+        // Reset master clock for the newly launched race until World Feed reports video playback.
+        masterElapsedSeconds = 0
+        masterIsPlaying = false
+        masterWallClockTimestamp = nil
+        hasMasterSignal = false
+        lastReportedElapsed = 0
+        lastReportedPlaying = false
+        lastReportedAt = .distantPast
+
+        if isDirectVideoURL {
+            rememberVideoURL(videoURL, for: session.sessionKey)
+        }
+    }
+
+    public func savedVideoURL(for sessionKey: Int) -> URL? {
+        guard let raw = bookmarkedURLsBySessionKey["\(sessionKey)"],
+              let url = URL(string: raw) else {
+            return nil
+        }
+        return url
+    }
+
+    public func rememberVideoURL(_ url: URL, for sessionKey: Int) {
+        bookmarkedURLsBySessionKey["\(sessionKey)"] = url.absoluteString
+        defaults.set(bookmarkedURLsBySessionKey, forKey: StorageKeys.raceVideoBookmarks)
+
+        if activeSession?.sessionKey == sessionKey {
+            activeRaceVideoURL = url
+            activeRaceURLIsDirect = Self.isDirectF1TVDetailURL(url)
+        }
+    }
+
+    public func clearSavedVideoURL(for sessionKey: Int) {
+        bookmarkedURLsBySessionKey.removeValue(forKey: "\(sessionKey)")
+        defaults.set(bookmarkedURLsBySessionKey, forKey: StorageKeys.raceVideoBookmarks)
+        if activeSession?.sessionKey == sessionKey {
+            activeRaceURLIsDirect = false
+        }
+    }
+
+    /// Returns true if `url` points to a specific F1 TV video detail page (e.g. `/detail/1000009...`).
+    public static func isDirectF1TVDetailURL(_ url: URL) -> Bool {
+        let host = (url.host ?? "").lowercased()
+        let path = url.path.lowercased()
+        return host.contains("formula1.com") && path.contains("/detail/")
+    }
+
+    /// Returns the URL that newly opened Driver Onboard windows should start on.
+    public func onboardLaunchURL(fallback: URL) -> URL {
+        if let session = activeSession, let saved = savedVideoURL(for: session.sessionKey) {
+            return saved
+        }
+        if activeRaceURLIsDirect {
+            return activeRaceVideoURL
+        }
+        return activeRaceVideoURL.host != nil ? activeRaceVideoURL : fallback
+    }
+
+    // MARK: - Master Clock Publishing (World Feed -> Followers)
+
+    /// Publishes continuous playback telemetry from the singleton World Feed window.
+    ///
+    /// Automatically detects:
+    /// - SPA navigation to an F1 TV `/detail/...` video page and bookmarks it for the active race.
+    /// - Play/pause changes and user seeks (> 1.75s jump vs expected real-time progression).
+    /// When `autoSyncEnabled` is `true`, emits a `PlaybackSyncCommand` to align all open onboard
+    /// windows and forwards updates to `onMasterSyncTelemetry`.
+    public func publishMasterState(
+        elapsedSeconds: TimeInterval,
+        isPlaying: Bool,
+        wallClockTimestamp: Date?,
+        currentURL: URL?,
+        hasActiveVideo: Bool
+    ) {
+        let now = Date()
+
+        // Auto-bookmark when the user navigates inside F1 TV's SPA to a specific race replay page.
+        // Skip demo session so browsing another race during offline demo playback never overrides Spa.
+        if let currentURL,
+           Self.isDirectF1TVDetailURL(currentURL),
+           let active = activeSession,
+           !active.isDemo,
+           savedVideoURL(for: active.sessionKey) != currentURL {
+            rememberVideoURL(currentURL, for: active.sessionKey)
+        }
+
+        guard hasActiveVideo else { return }
+
+        let safeElapsed = elapsedSeconds.isFinite ? max(0, elapsedSeconds) : 0
+        let previousValid = hasMasterSignal
+        let expectedElapsed: TimeInterval
+        if previousValid && lastReportedPlaying {
+            let wallDelta = max(0, now.timeIntervalSince(lastReportedAt))
+            expectedElapsed = lastReportedElapsed + wallDelta
+        } else {
+            expectedElapsed = lastReportedElapsed
+        }
+
+        let playStateChanged = !previousValid || (isPlaying != lastReportedPlaying)
+        let seekDetected = previousValid && abs(safeElapsed - expectedElapsed) > 3.0
+
+        masterElapsedSeconds = safeElapsed
+        masterIsPlaying = isPlaying
+        masterWallClockTimestamp = wallClockTimestamp
+        masterLastUpdatedAt = now
+        hasMasterSignal = true
+
+        lastReportedElapsed = safeElapsed
+        lastReportedPlaying = isPlaying
+        lastReportedAt = now
+
+        if autoSyncEnabled && (playStateChanged || seekDetected) {
+            emitCommand(
+                elapsedSeconds: safeElapsed,
+                isPlaying: isPlaying,
+                wallClockTimestamp: wallClockTimestamp,
+                now: now
+            )
+            onMasterSyncTelemetry?(wallClockTimestamp, safeElapsed, isPlaying)
+        }
+    }
+
+    /// Manually broadcasts the current master timestamp to every open Driver Onboard window and telemetry store.
+    @discardableResult
+    public func triggerManualSyncAll() -> PlaybackSyncCommand? {
+        guard hasMasterSignal else { return nil }
+        let now = Date()
+        let cmd = emitCommand(
+            elapsedSeconds: masterElapsedSeconds,
+            isPlaying: masterIsPlaying,
+            wallClockTimestamp: masterWallClockTimestamp,
+            now: now
+        )
+        onMasterSyncTelemetry?(masterWallClockTimestamp, masterElapsedSeconds, masterIsPlaying)
+        return cmd
+    }
+
+    /// Extrapolated target time accounting for wall-clock elapsed since the last master poll.
+    public func estimatedMasterElapsed(at referenceDate: Date = Date()) -> TimeInterval {
+        guard hasMasterSignal else { return 0 }
+        guard masterIsPlaying else { return masterElapsedSeconds }
+        let delta = max(0, referenceDate.timeIntervalSince(masterLastUpdatedAt))
+        return masterElapsedSeconds + min(delta, 5.0)
+    }
+
+    @discardableResult
+    private func emitCommand(
+        elapsedSeconds: TimeInterval,
+        isPlaying: Bool,
+        wallClockTimestamp: Date?,
+        now: Date
+    ) -> PlaybackSyncCommand {
+        commandGeneration += 1
+        let command = PlaybackSyncCommand(
+            generation: commandGeneration,
+            targetElapsedSeconds: elapsedSeconds,
+            isPlaying: isPlaying,
+            wallClockTimestamp: wallClockTimestamp,
+            issuedAt: now
+        )
+        latestCommand = command
+        return command
+    }
+}
