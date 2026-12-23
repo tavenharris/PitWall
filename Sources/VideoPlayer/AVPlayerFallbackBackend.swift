@@ -149,6 +149,19 @@ public final class AVPlayerFallbackBackend: VideoPlayerBackend {
         player.pause()
     }
 
+    public func skip(by seconds: TimeInterval) -> Bool {
+        guard let item = player.currentItem, isSeekable else { return false }
+        let ranges = item.seekableTimeRanges
+        let lower = ranges.first?.timeRangeValue.start.seconds ?? 0
+        let upper = ranges.last?.timeRangeValue.end.seconds ?? duration ?? .infinity
+        let current = player.currentTime().seconds
+        guard current.isFinite, seconds.isFinite else { return false }
+        let target = min(upper, max(lower, current + seconds))
+        guard target != current else { return false }
+        seek(to: target)
+        return true
+    }
+
     public func seek(to seconds: TimeInterval) {
         guard seconds.isFinite else { return }
         let clampedUpper = duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? seconds

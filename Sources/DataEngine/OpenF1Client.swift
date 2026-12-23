@@ -86,6 +86,10 @@ public actor OpenF1Client {
         return try await get(path: "car_data", parameters: params)
     }
 
+    func fetchResults(sessionKey: Int) async throws -> [OpenF1Result] {
+        try await get(path: "session_result", parameters: [("session_key", "=", String(sessionKey))])
+    }
+
     public func fetchPositions(sessionKey: Int) async throws -> [OpenF1Position] {
         try await get(path: "position", parameters: [("session_key", "=", String(sessionKey))])
     }

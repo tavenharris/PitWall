@@ -150,6 +150,25 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
         }
     }
 
+    /// The web player can undo a direct media seek. Verify against its displayed time.
+    public func skip(by seconds: TimeInterval, completion: @escaping @MainActor (Bool) -> Void) {
+        guard let webView, seconds.isFinite else { completion(false); return }
+        webView.callAsyncJavaScript(
+            "return await window.__pitWallSkipVerified(seconds)",
+            arguments: ["seconds": seconds], in: nil, in: .page
+        ) { [weak self, weak webView] result in
+            guard let self, let webView, self.webView === webView else { return }
+            let report = (try? result.get()) as? [String: Any]
+            let success = report?["ok"] as? Bool ?? false
+            let method = report?["method"] as? String ?? "script failed"
+            guard method != "superseded" else { return }
+            let delta = (report?["delta"] as? NSNumber)?.doubleValue ?? 0
+            webPlaybackLog.notice("\(self.feedLabel, privacy: .public) skip \(seconds, privacy: .public)s via \(method, privacy: .public), measured \(delta, privacy: .public)s, confirmed \(success, privacy: .public)")
+            self.pollActiveVideoElement()
+            completion(success)
+        }
+    }
+
     public func seek(to seconds: TimeInterval) {
         guard seconds.isFinite else { return }
         let clampedSeconds = max(0, seconds)
@@ -158,6 +177,7 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
             const v = window.__pitWallFindActiveVideo ? window.__pitWallFindActiveVideo() : document.querySelector('video');
             if (!v) return false;
             const elapsed = \(String(format: "%.3f", clampedSeconds));
+            if (window.__pitWallSeekReplay?.(v, elapsed, null)) return true;
             const target = window.__pitWallMediaTarget ? window.__pitWallMediaTarget(v, elapsed) : elapsed;
             if (target === null) return false;
             v.currentTime = target;
@@ -273,6 +293,41 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
 
     // MARK: - Polling & JavaScript Injection
 
+    /// Preserve the site's normal system controls. Keep only the seek callbacks it
+    /// registers, scoped to this document, so PitWall can use the same replay timeline.
+    static func mediaControlsScript() -> WKUserScript {
+        let controls = """
+        (() => {
+            if (window.location.hostname !== 'f1tv.formula1.com') return;
+            const session = navigator.mediaSession;
+            if (!session?.setActionHandler) return;
+            const register = session.setActionHandler.bind(session);
+            const handlers = new Map();
+            session.setActionHandler = function(action, handler) {
+                const result = register(action, handler);
+                if (['seekto', 'seekforward', 'seekbackward'].includes(action)) {
+                    if (handler) handlers.set(action, handler);
+                    else handlers.delete(action);
+                }
+                return result;
+            };
+            window.__pitWallMediaCommand = (target, relative) => {
+                const direction = relative > 0 ? 'seekforward' : 'seekbackward';
+                if (Number.isFinite(target) && handlers.has('seekto')) {
+                    handlers.get('seekto')({action: 'seekto', seekTime: target, fastSeek: false});
+                    return 'session seekto';
+                }
+                if (relative && handlers.has(direction)) {
+                    handlers.get(direction)({action: direction, seekOffset: Math.abs(relative)});
+                    return 'session ' + direction;
+                }
+                return null;
+            };
+        })();
+        """
+        return WKUserScript(source: controls, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }
+
     static func makeChromeMinimalUserScript() -> WKUserScript {
         let source = """
         (() => {
@@ -372,6 +427,10 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
             const elapsedTime = (v, raw, ui) => {
                 const now = performance.now();
                 const previous = clocks.get(v);
+                // The displayed label can still show the pre-skip time for a frame or two.
+                if (previous?.skipped && now - previous.at < 1000) {
+                    return Math.max(0, raw + previous.offset);
+                }
                 if (ui !== null && (ui > raw + 5 || (previous && Math.abs(ui - raw) > 5))) {
                     clocks.set(v, { offset: ui - raw, at: now });
                     return ui;
@@ -381,6 +440,193 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
                 }
                 clocks.delete(v);
                 return raw;
+            };
+
+            window.__pitWallSkip = (seconds) => {
+                const v = window.__pitWallFindActiveVideo();
+                if (!v || !Number.isFinite(v.currentTime) || !Number.isFinite(seconds)) return false;
+                let lower = 0, upper = v.duration;
+                if (v.seekable?.length) {
+                    lower = v.seekable.start(0);
+                    upper = v.seekable.end(v.seekable.length - 1);
+                }
+                if (!Number.isFinite(upper) || upper <= lower) return false;
+                const target = Math.max(lower, Math.min(upper, v.currentTime + seconds));
+                if (target === v.currentTime) return false;
+                const display = elapsedTime(v, v.currentTime, window.__pitWallReadPlayerUITime());
+                const offset = display - v.currentTime;
+                v.currentTime = target;
+                clocks.set(v, { offset, at: performance.now(), skipped: true });
+                return true;
+            };
+
+            // Prefer controls owned by the replay player. A managed stream can reset
+            // video.currentTime after the browser has already emitted a seeking event.
+            const skipButton = (seconds) => {
+                const buttons = window.__pitWallCollectElements('button, [role="button"], [data-testid*="rewind"], [data-testid*="forward"]');
+                const direction = seconds < 0 ? /back|rewind|replay|minus/ : /forward|ahead|plus/;
+                return buttons.find(button => {
+                    if (button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
+                    const label = ['aria-label', 'title', 'data-testid', 'class']
+                        .map(key => button.getAttribute(key) || '').concat(button.textContent || '',
+                            button.querySelector?.('svg title')?.textContent || '',
+                            button.querySelector?.('use')?.getAttribute('href') || '')
+                        .join(' ').toLowerCase();
+                    return direction.test(label) && /(^|[^0-9])10([^0-9]|$)/.test(label)
+                        && !/episode|playlist|chapter/.test(label);
+                });
+            };
+
+            const seekReplaySlider = (elapsed, target) => {
+                if (elapsed === null) return false;
+                for (const slider of window.__pitWallCollectElements('input[type="range"], [role="slider"]')) {
+                    const min = Number(slider.getAttribute('aria-valuemin') || slider.min || 0);
+                    const max = Number(slider.getAttribute('aria-valuemax') || slider.max);
+                    const current = Number(slider.getAttribute('aria-valuenow') ?? slider.value);
+                    if (!(max > min) || !Number.isFinite(current)) continue;
+                    let requested = target;
+                    if (max <= 300) {
+                        // A percentage seek bar is safe only with an independently matching timeline.
+                        const kind = ['aria-label', 'class', 'data-testid'].map(k => slider.getAttribute(k) || '').join(' ');
+                        if (!/seek|timeline|progress|scrub/i.test(kind) || /volume/i.test(kind)) continue;
+                        const duration = window.__pitWallFindActiveVideo()?.duration;
+                        if (!Number.isFinite(duration) || duration <= 0 ||
+                            Math.abs((current - min) * duration / (max - min) - elapsed) > 2) continue;
+                        requested = min + target * (max - min) / duration;
+                    } else if (Math.abs(current - elapsed) >= 4) continue;
+                    const value = Math.min(max, Math.max(min, requested));
+                    if (slider.tagName === 'INPUT') {
+                        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                        setter.call(slider, String(value));
+                        for (const event of ['input', 'change']) slider.dispatchEvent(new Event(event, { bubbles: true }));
+                    } else {
+                        const r = slider.getBoundingClientRect();
+                        if (r.width < 80 || r.height <= 0) continue;
+                        const clientX = r.left + r.width * (value - min) / (max - min);
+                        const clientY = r.top + r.height / 2;
+                        for (const type of ['mousedown', 'mouseup', 'click']) {
+                            slider.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY,
+                                buttons: type === 'mousedown' ? 1 : 0, view: window }));
+                        }
+                    }
+                    return true;
+                }
+                return false;
+            };
+
+            function playerShortcut(video, seconds) {
+                const key = seconds < 0 ? 'ArrowLeft' : 'ArrowRight';
+                const code = seconds < 0 ? 37 : 39;
+                for (const type of ['keydown', 'keyup']) {
+                    video.dispatchEvent(new KeyboardEvent(type, {
+                        key, code: key, keyCode: code, which: code,
+                        bubbles: true, cancelable: true, composed: true
+                    }));
+                }
+            }
+
+            // Only use a player that owns the selected video. Its timeline can differ
+            // from both the DOM clock and a rounded time label on the control bar.
+            function replayPlayer(video) {
+                if (window.location.hostname !== 'f1tv.formula1.com') return null;
+                for (const api of [window.bitmovinPlayer, window.player]) {
+                    try {
+                        if (typeof api?.seek === 'function' && api.getVideoElement?.() === video &&
+                            Number.isFinite(api.getCurrentTime?.()) && Number.isFinite(api.getDuration?.())) return api;
+                    } catch (_) {}
+                }
+                return null;
+            }
+
+            const replayTime = video => replayPlayer(video)?.getCurrentTime() ?? window.__pitWallReadPlayerUITime();
+
+            // Share one player-level seek path between skips and onboard synchronization.
+            window.__pitWallSeekReplay = (video, target, relative, ui = replayTime(video)) => {
+                if (window.location.hostname !== 'f1tv.formula1.com') return null;
+                try {
+                    const api = replayPlayer(video);
+                    if (api) {
+                        const bounded = Math.min(api.getDuration(), Math.max(0, target));
+                        if (api.seek(bounded) !== false) return 'player api';
+                    }
+                    const action = window.__pitWallMediaCommand?.(target, relative);
+                    if (action) return action;
+                } catch (_) {}
+                if (relative) {
+                    const button = skipButton(relative);
+                    if (button) { button.click(); return 'player button'; }
+                }
+                return seekReplaySlider(ui, target) ? 'player slider' : null;
+            };
+
+            let skipGeneration = 0;
+            window.__pitWallSkipVerified = async (seconds) => {
+                const v = window.__pitWallFindActiveVideo();
+                if (!v || Math.abs(seconds) !== 10) return { ok: false, method: 'unavailable' };
+                const generation = ++skipGeneration;
+                const start = v.currentTime;
+                const ui = replayTime(v);
+                const managed = window.location.hostname === 'f1tv.formula1.com';
+                // Reveal auto-hidden player controls before looking for an accessible action.
+                if (managed && typeof MouseEvent !== 'undefined') {
+                    const rect = v.getBoundingClientRect();
+                    v.dispatchEvent(new MouseEvent('mousemove', {
+                        bubbles: true, composed: true, clientX: rect.left + rect.width / 2,
+                        clientY: rect.top + rect.height / 2
+                    }));
+                }
+                const started = performance.now();
+                const speed = v.paused ? 0 : (v.playbackRate || 1);
+                const target = Math.max(0, (ui ?? start) + seconds);
+                let method = window.__pitWallSeekReplay(v, target, seconds, ui);
+                if (!method && managed) {
+                    method = 'player key';
+                    playerShortcut(v, seconds);
+                } else if (!method) {
+                    const button = skipButton(seconds);
+                    if (button) {
+                        method = 'player button';
+                        button.click();
+                    } else if (window.__pitWallSkip(seconds)) {
+                        method = 'media';
+                    } else {
+                        return { ok: false, method: 'boundary' };
+                    }
+                }
+                let delta = 0;
+                let observedSeek = false;
+                for (let attempt = 0; attempt < 18; attempt++) {
+                    await new Promise(resolve => setTimeout(resolve, 250));
+                    if (generation !== skipGeneration) return { ok: false, method: 'superseded' };
+                    const current = window.__pitWallFindActiveVideo();
+                    if (!current) continue;
+                    const label = replayTime(current);
+                    const rawDelta = current.currentTime - start;
+                    const haveLabel = ui !== null && label !== null;
+                    delta = haveLabel ? label - ui : rawDelta;
+                    const played = (performance.now() - started) * speed / 1000;
+                    const directed = Math.sign(seconds) * delta;
+                    const atEdge = seconds < 0 ? current.currentTime < 1 : current.duration - current.currentTime < 1;
+                    const moved = (directed >= 7 && (seconds < 0 || directed - played >= 5))
+                        || (seconds < 0 && directed >= 5 && directed + played >= 9)
+                        || (directed > 0 && atEdge);
+                    observedSeek ||= current.seeking || moved || Math.abs(rawDelta - played) > 4;
+                    if (attempt >= 1 && !current.seeking && moved && (haveLabel || ui === null || attempt >= 6)) {
+                        return { ok: true, method, delta };
+                    }
+                    // Normal playback can advance several seconds while a request is pending.
+                    // Never send another relative seek after observing a jump or a pending seek.
+                    if (managed && attempt === 4 && !observedSeek && Math.abs(delta - played) < 3) {
+                        if (method !== 'player key') {
+                            playerShortcut(current, seconds);
+                            method += ' + key';
+                        } else {
+                            const retry = window.__pitWallSeekReplay(current, target, seconds, label);
+                            if (retry) method += ' + ' + retry;
+                        }
+                    }
+                }
+                return { ok: false, method, delta };
             };
 
             window.__pitWallMediaTarget = (v, elapsed) => {
@@ -398,8 +644,9 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
                     return { found: false };
                 }
                 const videoTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
-                const uiTime = window.__pitWallReadPlayerUITime ? window.__pitWallReadPlayerUITime() : null;
-                const bestTime = elapsedTime(v, videoTime, uiTime);
+                const apiTime = replayPlayer(v)?.getCurrentTime();
+                const uiTime = apiTime ?? window.__pitWallReadPlayerUITime();
+                const bestTime = apiTime ?? elapsedTime(v, videoTime, uiTime);
                 let wallClockMs = null;
                 if (typeof v.getStartDate === 'function') {
                     const startDate = v.getStartDate();
@@ -704,6 +951,7 @@ public struct F1WebViewWrapper: UIViewRepresentable {
         let configuration = SharedWebDataStoreProvider.shared.makeWebViewConfiguration(
             allowsInlinePlayback: true
         )
+        configuration.userContentController.addUserScript(WebViewVideoBackend.mediaControlsScript())
         configuration.userContentController.addUserScript(
             WebViewVideoBackend.makeChromeMinimalUserScript()
         )

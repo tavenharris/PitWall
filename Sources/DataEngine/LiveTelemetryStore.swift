@@ -39,6 +39,7 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private let liveTransport: LiveTelemetryTransport
     @ObservationIgnored private let ringBuffer: TelemetryRingBuffer
 
+    @ObservationIgnored private var retirementTimes: [Int: Date] = [:]
     @ObservationIgnored private var positionHistory: [OpenF1Position] = []
     @ObservationIgnored private var laps: [OpenF1Lap] = []
     @ObservationIgnored private var stints: [OpenF1Stint] = []
@@ -105,11 +106,13 @@ public final class LiveTelemetryStore: TelemetryStore {
             availableSessions.insert(sample.session, at: 0)
         }
 
+        retirementTimes = [:]
         positionHistory = []
         laps = sample.laps
         stints = sample.stints
         pitStops = sample.pitStops
         raceControl = sample.raceControl
+        retirementTimes = OpenF1Result.retirementTimes(results: [], laps: [], messages: raceControl)
 
         ringBuffer.clear()
         ringBuffer.appendLocations(sample.locationSamples)
@@ -362,6 +365,14 @@ public final class LiveTelemetryStore: TelemetryStore {
             }
             let fetchedStints = try await openF1Client.fetchStints(sessionKey: session.sessionKey)
             let fetchedPits = try await openF1Client.fetchPitStops(sessionKey: session.sessionKey)
+            var results: [OpenF1Result] = []
+            if session.sessionType.lowercased() == "race" || session.sessionName.lowercased() == "sprint" {
+                do {
+                    results = try await openF1Client.fetchResults(sessionKey: session.sessionKey)
+                } catch {
+                    dataEngineLogger.warning("Results unavailable, using race control for retirements")
+                }
+            }
             let fetchedRC = try await openF1Client.fetchRaceControl(sessionKey: session.sessionKey)
 
             guard activeGeneration == sessionGeneration else { return }
@@ -423,6 +434,7 @@ public final class LiveTelemetryStore: TelemetryStore {
             stints = fetchedStints
             pitStops = fetchedPits
             raceControl = fetchedRC
+            retirementTimes = OpenF1Result.retirementTimes(results: results, laps: fetchedLaps, messages: fetchedRC)
 
             ringBuffer.clear()
             ringBuffer.appendLocations(fetchedLocations)
@@ -567,6 +579,7 @@ public final class LiveTelemetryStore: TelemetryStore {
 
         await openF1Client.setAPIToken(apiToken)
 
+        retirementTimes = [:]
         positionHistory = []
         syncClock.playbackMode = .live
         syncClock.delayOffsetSeconds = SyncClockState.defaultLiveDelaySeconds
@@ -601,6 +614,7 @@ public final class LiveTelemetryStore: TelemetryStore {
             ringBuffer.appendCarData(car)
         case .raceControl(let rc):
             raceControl.append(rc)
+            retirementTimes.merge(OpenF1Result.retirementTimes(results: [], laps: [], messages: [rc]), uniquingKeysWith: min)
             refreshSnapshotsNow()
         case .lap(let lap):
             if let idx = laps.firstIndex(where: { $0.driverNumber == lap.driverNumber && $0.lapNumber == lap.lapNumber }) {
@@ -646,7 +660,8 @@ public final class LiveTelemetryStore: TelemetryStore {
             raceControl: raceControl,
             circuit: circuit,
             ringBuffer: ringBuffer,
-            positionHistory: positionHistory
+            positionHistory: positionHistory,
+            retirementTimes: retirementTimes
         )
     }
 }

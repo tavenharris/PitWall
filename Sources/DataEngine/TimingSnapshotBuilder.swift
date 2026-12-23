@@ -2,6 +2,51 @@ import Foundation
 import PitWallShared
 import simd
 
+struct OpenF1Result: Decodable, Sendable {
+    let driverNumber: Int
+    let dnf: Bool
+    let dns: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case driverNumber = "driver_number"
+        case dnf, dns
+    }
+
+    static func retirementTimes(results: [Self], laps: [OpenF1Lap], messages: [OpenF1RaceControl]) -> [Int: Date] {
+        var times: [Int: Date] = [:]
+        for event in messages.sorted(by: { $0.date < $1.date }) {
+            let text = event.message?.uppercased() ?? ""
+            guard let number = event.driverNumber ?? text.firstMatch(of: /\bCAR\s+(\d+)\b/).flatMap({ Int($0.1) }),
+                  times[number] == nil,
+                  text.contains(/\b(RETIRED|HAS RETIRED FROM THE RACE|DID NOT START|DID NOT FINISH|DNF|DNS)\b/)
+            else { continue }
+            times[number] = event.date
+        }
+        for result in results {
+            let number = result.driverNumber
+            if result.dns {
+                times[number] = .distantPast
+                continue
+            }
+            guard result.dnf, times[number] == nil,
+                  let last = laps.filter({ $0.driverNumber == number && $0.dateStart != nil })
+                    .max(by: { $0.lapNumber < $1.lapNumber }),
+                  let start = last.dateStart else { continue }
+            let sectors = [last.durationSector1, last.durationSector2, last.durationSector3]
+                .compactMap { $0 }.filter { $0 > 0 }.reduce(0, +)
+            let lastSplit = start.addingTimeInterval(max(last.lapDuration ?? 0, sectors))
+            // A stop alone can be temporary. Only use it on the final lap of a confirmed DNF.
+            let stop = messages.filter {
+                $0.driverNumber == number && $0.date >= lastSplit &&
+                $0.message?.uppercased().contains("STOPPED") == true
+            }.map(\.date).min()
+            // Results have no retirement timestamp. Allow one more sector after the last split.
+            times[number] = stop ?? lastSplit.addingTimeInterval(30)
+        }
+        return times
+    }
+}
+
 /// Builds a rich `TimingSnapshot` at any playback or live timestamp from OpenF1 streams,
 /// circuit centerline geometry, and the interpolated `TelemetryRingBuffer`.
 public enum TimingSnapshotBuilder: Sendable {
@@ -17,6 +62,7 @@ public enum TimingSnapshotBuilder: Sendable {
         circuit: CircuitLayout?,
         ringBuffer: TelemetryRingBuffer,
         positionHistory: [OpenF1Position] = [],
+        retirementTimes: [Int: Date] = [:],
         totalLapsOverride: Int? = nil,
         maxMessages: Int = 20
     ) -> TimingSnapshot {
@@ -284,7 +330,7 @@ public enum TimingSnapshotBuilder: Sendable {
                     lastLapTime: record.lastLapTime,
                     bestLapTime: record.bestLapTime,
                     isInPit: record.isInPit,
-                    isRetired: false,
+                    isRetired: retirementTimes[record.driverNumber].map { $0 <= timestamp } ?? false,
                     pitStops: record.pitStops
                 )
             )

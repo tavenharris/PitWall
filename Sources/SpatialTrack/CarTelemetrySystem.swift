@@ -151,7 +151,7 @@ public final class CarTelemetrySystem: System {
         // RealityKit invokes `System.update` on the main actor in visionOS 2.0.
         MainActor.assumeIsolated {
             updateCars(context: context, dt: dt)
-            updatePulsingSectors(context: context)
+            updateSectorMaterials(context: context, dt: dt)
         }
     }
 
@@ -231,22 +231,31 @@ public final class CarTelemetrySystem: System {
     }
 
     @MainActor
-    private func updatePulsingSectors(context: SceneUpdateContext) {
+    private func updateSectorMaterials(context: SceneUpdateContext, dt: Float) {
         let palette = SectorMaterialPalette.shared
         for entity in context.entities(matching: Self.sectorQuery, updatingSystemWhen: .rendering) {
             guard let model = entity as? ModelEntity,
-                  let sector = model.components[TrackSectorComponent.self]
+                  var sector = model.components[TrackSectorComponent.self]
             else {
                 continue
             }
 
             let style = palette.style(for: sector.activeFlag)
-            guard style.pulseAmplitude > 0 else { continue }
+            guard sector.fadeSource != nil || style.pulseAmplitude > 0 else { continue }
 
             let pulse = 0.5 + 0.5 * sin(pulsePhase * style.pulseSpeed)
-            model.model?.materials = [
-                palette.material(for: sector.activeFlag, isCurb: sector.isCurb, pulseFactor: pulse)
-            ]
+            var material = palette.material(for: sector.activeFlag, isCurb: sector.isCurb, pulseFactor: pulse)
+            if let source = sector.fadeSource {
+                sector.fadeElapsed += dt
+                let duration: Float = sector.activeFlag == .green ? 0.85 : 0.55
+                if sector.fadeElapsed < duration {
+                    material = palette.fade(from: source, to: material, progress: sector.fadeElapsed / duration)
+                } else {
+                    sector.fadeSource = nil
+                }
+                model.components.set(sector)
+            }
+            model.model?.materials = [material]
         }
     }
 }

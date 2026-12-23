@@ -467,16 +467,14 @@ private struct TimingTowerRow: View {
                         .frame(width: 4, height: 28)
                         .shadow(color: isSelected ? teamColor.opacity(0.85) : .clear, radius: 5)
 
-                    // Driver acronym + PIT / OUT badge
+                    // Driver acronym + PIT badge
                     HStack(spacing: 4) {
                         Text(driver?.acronym ?? "#\(entry.driverNumber)")
                             .font(.system(size: 15, weight: .heavy, design: .rounded))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
-                        if entry.isRetired {
-                            statusTag("OUT", color: PitWallPalette.liveRed)
-                        } else if entry.isInPit {
+                        if entry.isInPit && !entry.isRetired {
                             statusTag("PIT", color: PitWallPalette.pitCyan)
                         }
                     }
@@ -534,7 +532,8 @@ private struct TimingTowerRow: View {
                 )
         )
         .shadow(color: isSelected ? teamColor.opacity(0.32) : .clear, radius: 10, y: 2)
-        .opacity(entry.isRetired ? 0.56 : 1.0)
+        .grayscale(entry.isRetired ? 1 : 0)
+        .opacity(entry.isRetired ? 0.65 : 1.0)
     }
 
     private var onboardButton: some View {
@@ -573,6 +572,7 @@ private struct TimingTowerRow: View {
 
     private var rowAccessibilityLabel: String {
         let name = driver?.fullName ?? "Driver \(entry.driverNumber)"
+        if entry.isRetired { return "Position \(entry.position), \(name), out" }
         let gapDesc = gapMode == .gap ? "gap \(timingReadout)" : "interval \(timingReadout)"
         let tireDesc = tire.map { "\($0.compound.label), \($0.ageLaps) laps" } ?? "unknown tire"
         return "Position \(entry.position), \(name), \(gapDesc), \(tireDesc)"

@@ -115,3 +115,35 @@ func pausedCalibration() throws {
     #expect(coordinator.calibrateActiveOffset(to: lap, sessionStartTime: start) == nil)
     #expect(coordinator.activeVideoToTelemetryOffset == -306.25)
 }
+
+@Test("OUT follows replay time and a temporary stop is not a retirement")
+func replayRetirements() throws {
+    let decoder = OpenF1DateParser.makeDecoder()
+    let messages = try decoder.decode([OpenF1RaceControl].self, from: Data("""
+    [
+      {"date":"2026-01-01T00:00:10Z","message":"CAR 1 (VER) RETIRED"},
+      {"date":"2026-01-01T00:00:12Z","driver_number":2,"message":"CAR 2 STOPPED"}
+    ]
+    """.utf8))
+    let results = try decoder.decode([OpenF1Result].self, from: Data("""
+    [{"driver_number":3,"dnf":false,"dns":true},{"driver_number":4,"dnf":true,"dns":false}]
+    """.utf8))
+    let laps = try decoder.decode([OpenF1Lap].self, from: Data("""
+    [{"driver_number":4,"lap_number":2,"date_start":"2026-01-01T00:00:00Z","duration_sector_1":20}]
+    """.utf8))
+    let times = OpenF1Result.retirementTimes(results: results, laps: laps, messages: messages)
+    let drivers = (1...4).map {
+        DriverInfo(driverNumber: $0, acronym: "", fullName: "", teamColorHex: "FFFFFF")
+    }
+    func retired(_ offset: Double) -> Set<Int> {
+        let snapshot = TimingSnapshotBuilder.build(
+            at: messages[0].date.addingTimeInterval(offset), drivers: drivers, laps: laps,
+            stints: [], pitStops: [], raceControl: messages, circuit: nil,
+            ringBuffer: TelemetryRingBuffer(), retirementTimes: times
+        )
+        return Set(snapshot.positions.filter(\.isRetired).map(\.driverNumber))
+    }
+    #expect(retired(0) == [1, 3])
+    #expect(retired(40) == [1, 3, 4])
+    #expect(retired(-1) == [3])
+}

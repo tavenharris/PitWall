@@ -6,11 +6,31 @@ import simd
 
 // MARK: - Sector Component
 
+struct SectorAppearance: Sendable {
+    let tint, glow: SIMD4<Float>
+    let intensity, roughness, metallic: Float
+
+    init(_ material: PhysicallyBasedMaterial) {
+        func rgba(_ color: UIColor) -> SIMD4<Float> {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return SIMD4(Float(r), Float(g), Float(b), Float(a))
+        }
+        tint = rgba(material.baseColor.tint)
+        glow = rgba(material.emissiveColor.color)
+        intensity = material.emissiveIntensity
+        roughness = material.roughness.scale
+        metallic = material.metallic.scale
+    }
+}
+
 /// RealityKit component identifying a partitioned marshal sector mesh (road deck or raised edge curb).
 public struct TrackSectorComponent: Component, Sendable {
     public var sectorNumber: Int
     public var isCurb: Bool
     public var activeFlag: TrackFlagStatus
+    var fadeSource: SectorAppearance?
+    var fadeElapsed: Float = 0
 
     public init(sectorNumber: Int, isCurb: Bool, activeFlag: TrackFlagStatus = .green) {
         self.sectorNumber = sectorNumber
@@ -208,6 +228,23 @@ public final class SectorMaterialPalette {
             mat.emissiveIntensity = max(0.05, base + style.pulseAmplitude * scale * pulseFactor)
         }
         return mat
+    }
+
+    func fade(from source: SectorAppearance, to target: PhysicallyBasedMaterial,
+              progress: Float) -> PhysicallyBasedMaterial {
+        let t = progress * progress * (3 - 2 * progress)
+        func blend(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> UIColor {
+            let c = a + (b - a) * t
+            return UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w))
+        }
+        let end = SectorAppearance(target)
+        var result = target
+        result.baseColor.tint = blend(source.tint, end.tint)
+        result.emissiveColor.color = blend(source.glow, end.glow)
+        result.emissiveIntensity = source.intensity + (end.intensity - source.intensity) * t
+        result.roughness.scale = source.roughness + (end.roughness - source.roughness) * t
+        result.metallic.scale = source.metallic + (end.metallic - source.metallic) * t
+        return result
     }
 
     private static func makeStyle(
@@ -452,7 +489,6 @@ public enum TrackMeshBuilder {
         globalFlag: TrackFlagStatus,
         on trackRoot: Entity
     ) {
-        let palette = SectorMaterialPalette.shared
         let root = trackRoot.findEntity(named: sectorsContainerName) ?? trackRoot
 
         func visit(_ entity: Entity) {
@@ -464,9 +500,11 @@ public enum TrackMeshBuilder {
                     globalFlag: globalFlag
                 )
                 if sector.activeFlag != resolvedFlag {
+                    // Capture the displayed material so a second change can interrupt a fade.
+                    sector.fadeSource = (model.model?.materials.first as? PhysicallyBasedMaterial).map(SectorAppearance.init)
+                    sector.fadeElapsed = 0
                     sector.activeFlag = resolvedFlag
                     model.components.set(sector)
-                    model.model?.materials = [palette.material(for: resolvedFlag, isCurb: sector.isCurb)]
                 }
             }
             for child in entity.children {

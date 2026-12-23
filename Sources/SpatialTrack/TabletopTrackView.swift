@@ -16,6 +16,8 @@ final class TabletopSceneController {
     var provider: CarPositionProvider
     var carEntities: [Int: CarMarkerEntity] = [:]
 
+    private var volumeBounds: BoundingBox?
+    private var trackBounds: BoundingBox?
     var loadedCircuitSignature: String?
     var loadedDriverSignatures: [String] = []
     var lastGlobalFlag: TrackFlagStatus?
@@ -58,6 +60,27 @@ final class TabletopSceneController {
         let pitchQuat = simd_quatf(angle: clampedPitch, axis: SIMD3<Float>(1, 0, 0))
         tabletopRoot.orientation = pitchQuat * yawQuat
         tabletopRoot.scale = SIMD3<Float>(repeating: clampedScale)
+        alignTrackToFloor()
+    }
+
+    func updateVolumeBounds(_ bounds: BoundingBox) {
+        guard bounds.min.y.isFinite, bounds.max.y > bounds.min.y,
+              bounds.min.y != volumeBounds?.min.y || bounds.max.y != volumeBounds?.max.y else { return }
+        volumeBounds = bounds
+        alignTrackToFloor()
+    }
+
+    // visionOS places the move bar at the volume edge. Keep the lowest corner of
+    // the transformed track flush with that edge, including after tilt and zoom.
+    private func alignTrackToFloor() {
+        guard let volume = volumeBounds, let track = trackBounds else { return }
+        let matrix = tabletopRoot.transform.matrix
+        let vertical = SIMD3<Float>(matrix.columns.0.y, matrix.columns.1.y, matrix.columns.2.y)
+        let centerY = simd_dot(vertical, track.center)
+        let radius = simd_dot(abs(vertical), track.extents) * 0.5
+        // Center oversized tilted tracks so any clipping is shared between both edges.
+        let offset = min(volume.min.y + radius, volume.center.y) - centerY
+        tabletopRoot.position.y = offset
     }
 
     func bindSceneIfAvailable() {
@@ -105,6 +128,9 @@ final class TabletopSceneController {
         trackContainer.position = SIMD3<Float>(0, verticalCenterOffset, 0)
         carsContainer.position = SIMD3<Float>(0, verticalCenterOffset, 0)
 
+        // Measure only on circuit changes, never on per-frame car updates.
+        trackBounds = trackContainer.visualBounds(relativeTo: tabletopRoot)
+        alignTrackToFloor()
         provider.normalizer = built.normalizer
         provider.resetClockAnchor()
 
@@ -204,8 +230,20 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
         self.onSelectDriver = onSelectDriver
     }
 
+    private var visibleDrivers: [DriverInfo] {
+        let retired = Set(store.timingSnapshot.positions.filter(\.isRetired).map(\.driverNumber))
+        return store.drivers.filter { !retired.contains($0.driverNumber) }
+    }
+
     public var body: some View {
+        GeometryReader3D { geometry in
+            trackScene(in: geometry)
+        }
+    }
+
+    private func trackScene(in geometry: GeometryProxy3D) -> some View {
         RealityView { content in
+            controller.updateVolumeBounds(content.convert(geometry.frame(in: .local), from: .local, to: .scene))
             CarTelemetrySystem.registerIfNeeded()
             wireProvider(to: store)
 
@@ -224,7 +262,7 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
 
             controller.rebuildTrackIfNeeded(store: store)
             controller.syncDriversIfNeeded(
-                drivers: store.drivers,
+                drivers: visibleDrivers,
                 selectedDriverNumber: store.selectedDriverNumber
             )
             controller.syncFlagsIfNeeded(snapshot: store.timingSnapshot)
@@ -238,12 +276,13 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
                     sceneController?.bindSceneIfAvailable()
                 }
             }
-        } update: { _ in
+        } update: { content in
+            controller.updateVolumeBounds(content.convert(geometry.frame(in: .local), from: .local, to: .scene))
             wireProvider(to: store)
             controller.bindSceneIfAvailable()
             controller.rebuildTrackIfNeeded(store: store)
             controller.syncDriversIfNeeded(
-                drivers: store.drivers,
+                drivers: visibleDrivers,
                 selectedDriverNumber: store.selectedDriverNumber
             )
             controller.syncFlagsIfNeeded(snapshot: store.timingSnapshot)

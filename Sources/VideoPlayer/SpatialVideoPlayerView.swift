@@ -37,11 +37,13 @@ public struct SpatialVideoPlayerView: View {
     @State private var placeholderIsMuted: Bool
     @State private var sessionAnchorDate: Date = Date()
 
-    @State private var isHovering: Bool = false
+    @Namespace private var playbackHover
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @State private var manuallyOffset = false
+    @State private var skipPending = false
     @State private var isEditingURL: Bool = false
     @State private var draftURLString: String = ""
     @State private var urlValidationError: String?
-    @State private var showOnboardPicker: Bool = false
     @State private var syncToastMessage: String?
     @State private var toastTask: Task<Void, Never>?
     @State private var lastAppliedSyncGeneration: Int = 0
@@ -154,7 +156,9 @@ public struct SpatialVideoPlayerView: View {
             VStack {
                 HStack {
                     feedBadgePill
-                        .opacity(isHovering || isLoading || showTestPatternPlaceholder || activeErrorDescription != nil ? 1.0 : 0.72)
+                        .hoverEffect(in: HoverEffectGroup(playbackHover)) { effect, active, _ in
+                            effect.opacity(active ? 1 : 0.72)
+                        }
                     Spacer()
                 }
                 Spacer()
@@ -173,14 +177,17 @@ public struct SpatialVideoPlayerView: View {
                 .allowsHitTesting(false)
             }
         }
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isHovering = hovering
-            }
-        }
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 24))
+        .hoverEffectGroup(HoverEffectGroup(playbackHover))
         .ornament(attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
             bottomControlOrnament
                 .padding(.top, 12)
+                .contentShape(.hoverEffect, Rectangle())
+                .hoverEffect(in: HoverEffectGroup(playbackHover), isEnabled: !voiceOverEnabled) { effect, active, _ in
+                    effect.animation(.easeInOut(duration: 0.18).delay(active ? 0 : 0.55)) {
+                        $0.opacity(active ? 1 : 0)
+                    }
+                }
         }
         .sheet(isPresented: $isEditingURL) {
             customURLSheet
@@ -381,7 +388,7 @@ public struct SpatialVideoPlayerView: View {
                 .foregroundStyle(.secondary)
 
             if syncCoordinator != nil {
-                Text(isMasterFeed ? "MASTER" : "SYNCED")
+                Text(isMasterFeed ? "MASTER" : (manuallyOffset ? "MANUAL" : "SYNCED"))
                     .font(.system(size: 9, weight: .black, design: .rounded))
                     .tracking(0.6)
                     .foregroundStyle(isMasterFeed ? Color.green : Color.cyan)
@@ -527,7 +534,9 @@ public struct SpatialVideoPlayerView: View {
     // MARK: - Bottom Ornament Controls
 
     private var bottomControlOrnament: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
+            skipButton(forward: false)
+
             Button {
                 togglePlayPause()
             } label: {
@@ -535,6 +544,8 @@ public struct SpatialVideoPlayerView: View {
                     .frame(width: 22, height: 22)
             }
             .help(isPlaying ? "Pause" : "Play")
+
+            skipButton(forward: true)
 
             Button {
                 toggleMute()
@@ -571,39 +582,15 @@ public struct SpatialVideoPlayerView: View {
             }
 
             Button {
-                openURLEditor()
-            } label: {
-                Image(systemName: "link.badge.plus")
-                    .frame(width: 22, height: 22)
-            }
-            .help("Custom Stream URL")
-
-            if !drivers.isEmpty {
-                Button {
-                    showOnboardPicker.toggle()
-                } label: {
-                    Image(systemName: "plus.rectangle.on.rectangle")
-                        .frame(width: 22, height: 22)
-                }
-                .help("Spawn Driver Onboard Window")
-                .popover(isPresented: $showOnboardPicker) {
-                    onboardPickerPopover
-                }
-            }
-
-            Divider()
-                .frame(height: 22)
-
-            Button {
                 triggerTelemetrySync()
             } label: {
-                Label("Sync Telemetry", systemImage: "arrow.triangle.2.circlepath")
+                Label("Sync", systemImage: "arrow.triangle.2.circlepath")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 6)
             }
             .buttonStyle(.borderedProminent)
             .tint(accentColor)
-            .help("Align the 3D track telemetry clock to this video feed")
+            .help(isMasterFeed ? "Sync all feeds and timing" : "Sync to World Feed")
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 14)
@@ -611,52 +598,18 @@ public struct SpatialVideoPlayerView: View {
         .glassBackgroundEffect(in: Capsule())
     }
 
-    private var onboardPickerPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Spawn Driver Onboard")
-                .font(.headline)
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(drivers) { driver in
-                        Button {
-                            showOnboardPicker = false
-                            let onboardConfig = VideoFeedConfig.driverOnboard(
-                                driver: driver,
-                                url: PitWallConstants.defaultF1TVURL
-                            )
-                            spawnFeed(onboardConfig)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text("\(driver.driverNumber)")
-                                    .font(.caption.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .frame(width: 28, height: 22)
-                                    .background(
-                                        VideoPlayerTheme.color(from: driver.teamColorRGB),
-                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    )
-                                Text(driver.acronym)
-                                    .font(.subheadline.weight(.bold))
-                                Text(driver.fullName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Image(systemName: "arrow.up.forward.app")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .frame(maxHeight: 280)
+    private func skipButton(forward: Bool) -> some View {
+        let title = forward ? "Forward 10 seconds" : "Back 10 seconds"
+        return Button {
+            skip(by: forward ? 10 : -10)
+        } label: {
+            Image(systemName: forward ? "goforward.10" : "gobackward.10")
+                .frame(width: 22, height: 22)
         }
-        .padding(16)
-        .frame(width: 280)
+        .accessibilityLabel(Text(title))
+        .help(Text(title))
+        .disabled(!showTestPatternPlaceholder && (backendMode == .webView
+            ? !webBackend.hasActiveVideoElement : !avBackend.isSeekable))
     }
 
     private var customURLSheet: some View {
@@ -719,6 +672,28 @@ public struct SpatialVideoPlayerView: View {
 
     // MARK: - Actions
 
+    private func skip(by seconds: TimeInterval) {
+        if showTestPatternPlaceholder {
+            placeholderElapsed = max(0, placeholderElapsed + seconds)
+            return
+        }
+        // Let a driver replay run independently until Sync or the next master command.
+        switch backendMode {
+        case .webView:
+            skipPending = true
+            webBackend.skip(by: seconds) { success in
+                skipPending = false
+                if success {
+                    if !isMasterFeed { manuallyOffset = true }
+                } else {
+                    showSyncToast("Couldn’t confirm the skip. Try the F1 TV timeline.")
+                }
+            }
+        case .avPlayer:
+            if avBackend.skip(by: seconds), !isMasterFeed { manuallyOffset = true }
+        }
+    }
+
     private func togglePlayPause() {
         if showTestPatternPlaceholder {
             placeholderIsPlaying.toggle()
@@ -755,6 +730,7 @@ public struct SpatialVideoPlayerView: View {
     }
 
     private func switchBackend(to newMode: VideoBackendMode) {
+        skipPending = false
         let wasPlaceholder = showTestPatternPlaceholder
         showTestPatternPlaceholder = false
         guard wasPlaceholder || newMode != backendMode else { return }
@@ -943,7 +919,7 @@ public struct SpatialVideoPlayerView: View {
                 currentURL: backendMode == .webView ? webBackend.currentURL : activeURL,
                 hasActiveVideo: hasVideo
             )
-        } else if coordinator.autoSyncEnabled && coordinator.hasMasterSignal {
+        } else if !skipPending && !manuallyOffset && coordinator.autoSyncEnabled && coordinator.hasMasterSignal {
             let now = Date()
             let target = coordinator.estimatedMasterElapsed(at: now)
             let ready = backendMode == .webView
@@ -995,8 +971,10 @@ public struct SpatialVideoPlayerView: View {
         }
     }
 
-    private func snapFollowerToMasterIfNeeded() {
-        guard let coordinator = syncCoordinator, coordinator.autoSyncEnabled, coordinator.hasMasterSignal else { return }
+    private func snapFollowerToMasterIfNeeded(manual: Bool = false) {
+        guard let coordinator = syncCoordinator, coordinator.hasMasterSignal,
+              coordinator.autoSyncEnabled || manual else { return }
+        manuallyOffset = false
         hasPerformedInitialFollowerSnap = true
         let target = coordinator.estimatedMasterElapsed()
         activeBackendAction { backend in
@@ -1017,6 +995,7 @@ public struct SpatialVideoPlayerView: View {
 
     private func applyFollowerCommand(_ command: PlaybackSyncCommand) {
         guard let coordinator = syncCoordinator, coordinator.autoSyncEnabled else { return }
+        manuallyOffset = false
         lastAppliedSyncGeneration = command.generation
 
         let target = max(0, command.targetElapsedSeconds)
@@ -1072,7 +1051,7 @@ public struct SpatialVideoPlayerView: View {
                     return
                 }
             } else if !isMasterFeed, let coordinator = syncCoordinator, coordinator.hasMasterSignal {
-                snapFollowerToMasterIfNeeded()
+                snapFollowerToMasterIfNeeded(manual: true)
                 return
             }
 
@@ -1179,7 +1158,7 @@ private struct TestPatternPlaceholderView: View {
                 VStack(spacing: 4) {
                     Text(title)
                         .font(.headline)
-                    Text("Offline test placeholder — use Play/Pause and Sync Telemetry to verify clock alignment.")
+                    Text("Offline test placeholder — use Play/Pause and Sync to verify clock alignment.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
