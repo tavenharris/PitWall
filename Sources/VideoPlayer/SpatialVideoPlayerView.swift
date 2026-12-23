@@ -40,7 +40,6 @@ public struct SpatialVideoPlayerView: View {
     @State private var sessionAnchorDate: Date = Date()
 
     @Namespace private var playbackHover
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var manuallyOffset = false
     @State private var skipPending = false
     @State private var isEditingURL: Bool = false
@@ -163,9 +162,7 @@ public struct SpatialVideoPlayerView: View {
             VStack {
                 HStack {
                     feedBadgePill
-                        .hoverEffect(in: HoverEffectGroup(playbackHover)) { effect, active, _ in
-                            effect.opacity(active ? 1 : 0.72)
-                        }
+                        .playbackVisibility(in: playbackHover)
                     Spacer()
                 }
                 Spacer()
@@ -177,11 +174,7 @@ public struct SpatialVideoPlayerView: View {
                 VStack {
                     Spacer()
                     replayTimeline(duration: duration)
-                        .hoverEffect(in: HoverEffectGroup(playbackHover), isEnabled: !voiceOverEnabled && scrubTime == nil) { effect, active, _ in
-                            effect.animation(.easeInOut(duration: 0.18).delay(active ? 0 : 0.55)) {
-                                $0.opacity(active ? 1 : 0)
-                            }
-                        }
+                        .playbackVisibility(in: playbackHover, keepVisible: scrubTime != nil)
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 16)
@@ -208,11 +201,7 @@ public struct SpatialVideoPlayerView: View {
         .ornament(attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
             sizedPlaybackButtons
                 .contentShape(.hoverEffect, Rectangle())
-                .hoverEffect(in: HoverEffectGroup(playbackHover), isEnabled: !voiceOverEnabled) { effect, active, _ in
-                    effect.animation(.easeInOut(duration: 0.18).delay(active ? 0 : 0.55)) {
-                        $0.opacity(active ? 1 : 0)
-                    }
-                }
+                .playbackVisibility(in: playbackHover)
         }
         .sheet(isPresented: $isEditingURL) {
             customURLSheet
@@ -363,10 +352,6 @@ public struct SpatialVideoPlayerView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-
-            Text(VideoPlayerTheme.formatClock(currentPlaybackTime))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
 
             if syncCoordinator != nil {
                 Text(syncLabel)
@@ -1228,5 +1213,25 @@ private struct OnboardControlSizing: ViewModifier {
             .scaleEffect(scale)
             .frame(width: measured ? naturalSize.width * scale : nil,
                    height: measured ? naturalSize.height * scale : nil)
+    }
+}
+
+private extension View {
+    func playbackVisibility(in group: Namespace.ID, keepVisible: Bool = false) -> some View {
+        modifier(PlaybackVisibility(group: group, keepVisible: keepVisible))
+    }
+}
+
+private struct PlaybackVisibility: ViewModifier {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    let group: Namespace.ID
+    let keepVisible: Bool
+
+    func body(content: Content) -> some View {
+        content.hoverEffect(in: HoverEffectGroup(group), isEnabled: !voiceOverEnabled && !keepVisible) { effect, active, _ in
+            effect.animation(.easeInOut(duration: 0.18).delay(active ? 0 : 0.55)) {
+                $0.opacity(active ? 1 : 0)
+            }
+        }
     }
 }
