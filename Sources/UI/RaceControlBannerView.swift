@@ -77,7 +77,7 @@ public struct RaceControlBannerView: View {
                 HStack(spacing: 4) {
                     if !messages.isEmpty {
                         Text("\(min(messages.count, 8))")
-                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .font(.race(11))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
@@ -126,7 +126,7 @@ public struct RaceControlBannerView: View {
                     .foregroundStyle(flagStatus.color)
             }
             Text(flagStatus.shortLabel)
-                .font(.system(size: 11, weight: .black, design: .rounded))
+                .font(.race(11))
                 .tracking(0.8)
                 .foregroundStyle(flagStatus == .chequered ? Color.primary : flagStatus.color)
         }
@@ -140,10 +140,10 @@ public struct RaceControlBannerView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Label("FIA Race Control", systemImage: "flag.2.crossed.fill")
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .font(.race(14))
                 Spacer()
                 Text("\(recentMessages.count) RECENT")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(.race(10))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
@@ -190,7 +190,7 @@ public struct RaceControlBannerView: View {
                         .foregroundStyle(msg.flag != nil ? rowColor : Color.secondary)
 
                     Text(PitWallUIFormatter.formatWallClock(msg.date))
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.race(10))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
 
@@ -206,7 +206,7 @@ public struct RaceControlBannerView: View {
                     Spacer()
                     if let flag = msg.flag {
                         Text(flag.shortLabel)
-                            .font(.system(size: 9, weight: .black, design: .rounded))
+                            .font(.race(9))
                             .foregroundStyle(flag.color)
                     }
                 }
@@ -227,7 +227,7 @@ public struct RaceControlBannerView: View {
 
     private func chip(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 9, weight: .black, design: .rounded))
+            .font(.race(9))
             .monospacedDigit()
             .foregroundStyle(color)
             .padding(.horizontal, 5)

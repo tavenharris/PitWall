@@ -121,7 +121,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(circuitTitle.uppercased())
-                            .font(.system(size: 17, weight: .heavy, design: .rounded))
+                            .font(.race(17))
                             .tracking(0.8)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
@@ -193,7 +193,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                     .font(.system(size: 10, weight: .bold))
             }
             Text(label)
-                .font(.system(size: 10, weight: .black, design: .rounded))
+                .font(.race(10))
                 .tracking(0.8)
         }
         .foregroundStyle(isLive ? tint : Color.white.opacity(0.95))
@@ -206,24 +206,24 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
     private func lapCounterPill(lap: Int, total: Int) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text("LAP")
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.race(10))
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
             if lap > 0 && total > 0 {
                 Text("\(lap)")
-                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .font(.race(18))
                     .monospacedDigit()
                 Text("/ \(total)")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .font(.race(13, .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             } else if lap > 0 {
                 Text("\(lap)")
-                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .font(.race(18))
                     .monospacedDigit()
             } else {
                 Text("—")
-                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .font(.race(18))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
@@ -244,7 +244,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                     .foregroundStyle(flag.color)
             }
             Text(flag.label)
-                .font(.system(size: 11, weight: .black, design: .rounded))
+                .font(.race(11))
                 .tracking(0.8)
                 .foregroundStyle(flag == .chequered ? Color.primary : flag.color)
         }
@@ -308,7 +308,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 .frame(width: 44, alignment: .center)
                 .padding(.leading, 4)
         }
-        .font(.system(size: 10, weight: .bold, design: .rounded))
+        .font(.race(10))
         .tracking(0.6)
         .foregroundStyle(.secondary)
         .frame(minHeight: 44)
@@ -324,7 +324,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                     }
                 } label: {
                     Text(mode.rawValue)
-                        .font(.system(size: 10, weight: .black, design: .rounded))
+                        .font(.race(10))
                         .tracking(0.5)
                         .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.55))
                         .frame(width: 38, height: 28)
@@ -389,7 +389,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
             legendItem(color: PitWallPalette.pitCyan, text: "PIT")
             Spacer()
             Text("\(orderedEntries.count) CARS")
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.race(10))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
@@ -401,7 +401,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 .fill(color)
                 .frame(width: 10, height: 5)
             Text(text)
-                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .font(.race(9))
                 .tracking(0.5)
                 .foregroundStyle(.secondary)
         }
@@ -456,7 +456,7 @@ private struct TimingTowerRow: View {
                 HStack(spacing: 8) {
                     // Position numeral
                     Text("\(entry.position)")
-                        .font(.system(size: 15, weight: .black, design: .rounded))
+                        .font(.race(15))
                         .monospacedDigit()
                         .foregroundStyle(entry.isRetired ? Color.secondary : positionAccent)
                         .frame(width: 26, alignment: .center)
@@ -470,7 +470,7 @@ private struct TimingTowerRow: View {
                     // Driver acronym + PIT badge
                     HStack(spacing: 4) {
                         Text(driver?.acronym ?? "#\(entry.driverNumber)")
-                            .font(.system(size: 15, weight: .heavy, design: .rounded))
+                            .font(.race(15))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
@@ -482,7 +482,7 @@ private struct TimingTowerRow: View {
 
                     // Gap / Interval readout
                     Text(timingReadout)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .font(.race(13, .medium))
                         .monospacedDigit()
                         .foregroundStyle(entry.position == 1 && gapMode == .gap ? Color.white.opacity(0.9) : Color.white.opacity(0.82))
                         .lineLimit(1)
@@ -495,7 +495,7 @@ private struct TimingTowerRow: View {
                     HStack(spacing: 4) {
                         TireCompoundBadge(compound: tire?.compound ?? .unknown, size: 22)
                         Text(tire.map { "\($0.ageLaps)L" } ?? "—")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(.race(11))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .frame(width: 28, alignment: .leading)
@@ -561,7 +561,7 @@ private struct TimingTowerRow: View {
 
     private func statusTag(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 8.5, weight: .black, design: .rounded))
+            .font(.race(8.5))
             .tracking(0.3)
             .foregroundStyle(color)
             .padding(.horizontal, 4)

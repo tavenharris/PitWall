@@ -159,7 +159,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text("#\(driver.driverNumber)")
-                            .font(.system(size: 13, weight: .black, design: .rounded))
+                            .font(.race(13))
                             .monospacedDigit()
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
@@ -167,12 +167,12 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                             .background(teamColor.opacity(0.85), in: Capsule())
 
                         Text(driver.acronym)
-                            .font(.system(size: 22, weight: .black, design: .rounded))
+                            .font(.race(22))
                             .tracking(0.8)
 
                         if let entry = timingEntry {
                             Text("P\(entry.position)")
-                                .font(.system(size: 13, weight: .black, design: .rounded))
+                                .font(.race(13))
                                 .monospacedDigit()
                                 .foregroundStyle(.primary)
                                 .padding(.horizontal, 8)
@@ -263,7 +263,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                     onOpenOnboard?(driver)
                 } label: {
                     Label("Onboard Feed", systemImage: "video.fill")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(.race(13))
                         .foregroundStyle(onOpenOnboard != nil ? Color.white : Color.secondary)
                         .padding(.horizontal, 16)
                         .frame(minHeight: 44)
@@ -323,10 +323,10 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
     private func avatarMonogram(driver: DriverInfo) -> some View {
         VStack(spacing: 0) {
             Text(driver.acronym)
-                .font(.system(size: 16, weight: .black, design: .rounded))
+                .font(.race(16))
                 .foregroundStyle(.white)
             Text("#\(driver.driverNumber)")
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.race(10))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.75))
         }
@@ -359,7 +359,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                 .frame(height: 3)
 
             Text(title)
-                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .font(.race(9))
                 .tracking(0.6)
                 .foregroundStyle(.secondary)
 
@@ -394,9 +394,9 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                     TireCompoundBadge(compound: tire?.compound ?? .unknown, size: 38)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tire?.compound.label ?? "UNKNOWN")
-                            .font(.system(size: 13, weight: .black, design: .rounded))
+                            .font(.race(13))
                         Text(tire.map { "AGE \($0.ageLaps)L · STINT \($0.stintNumber)" } ?? "NO STINT DATA")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .font(.race(11, .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
@@ -405,11 +405,11 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("PIT STOPS")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .font(.race(9))
                         .tracking(0.6)
                         .foregroundStyle(.secondary)
                     Text("\(entry?.pitStops ?? 0)")
-                        .font(.system(size: 22, weight: .black, design: .rounded))
+                        .font(.race(22))
                         .monospacedDigit()
                 }
                 .padding(.horizontal, 12)
@@ -442,7 +442,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                 .tracking(0.6)
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .font(.race(13))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -505,16 +505,16 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(driver.acronym)
-                            .font(.system(size: 14, weight: .black, design: .rounded))
+                            .font(.race(14))
                         if let pos {
                             Text("P\(pos)")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .font(.race(10))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                     }
                     Text("#\(driver.driverNumber)")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.race(11, .medium))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
@@ -610,11 +610,11 @@ private struct SpeedArcGaugeView: View {
                 // Center readout
                 VStack(spacing: 0) {
                     Text(speed.map(String.init) ?? "—")
-                        .font(.system(size: 40, weight: .black, design: .rounded))
+                        .font(.race(40))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                     Text("KM/H")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .font(.race(11))
                         .tracking(1.2)
                         .foregroundStyle(.secondary)
                 }
@@ -629,7 +629,7 @@ private struct SpeedArcGaugeView: View {
                 Spacer()
                 Text("360")
             }
-            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .font(.race(10))
             .monospacedDigit()
             .foregroundStyle(.secondary)
             .padding(.horizontal, 12)
@@ -671,12 +671,12 @@ private struct GearAndRPMTile: View {
     var body: some View {
         VStack(spacing: 10) {
             Text("GEAR")
-                .font(.system(size: 10, weight: .black, design: .rounded))
+                .font(.race(10))
                 .tracking(1.0)
                 .foregroundStyle(.secondary)
 
             Text(gearText)
-                .font(.system(size: 64, weight: .black, design: .rounded))
+                .font(.race(64))
                 .monospacedDigit()
                 .foregroundStyle(gear == 0 ? PitWallPalette.drsAvailableAmber : Color.primary)
                 .contentTransition(.numericText())
@@ -697,11 +697,11 @@ private struct GearAndRPMTile: View {
 
             HStack(spacing: 4) {
                 Text(PitWallUIFormatter.formatRPM(rpm ?? 0))
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.race(12))
                     .monospacedDigit()
                     .foregroundStyle((rpm ?? 0) > 0 ? Color.primary : Color.secondary)
                 Text("RPM")
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .font(.race(9))
                     .foregroundStyle(.secondary)
             }
         }
@@ -728,12 +728,12 @@ private struct PedalMeterView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .font(.race(10))
                     .tracking(0.8)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text(percent != nil ? "\(clampedPercent)%" : "—")
-                    .font(.system(size: 15, weight: .black, design: .rounded))
+                    .font(.race(15))
                     .monospacedDigit()
                     .foregroundStyle(percent != nil ? color : Color.secondary)
             }

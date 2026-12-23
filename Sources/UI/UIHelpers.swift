@@ -3,6 +3,19 @@ import Observation
 import PitWallShared
 import SwiftUI
 
+extension Font {
+    enum RaceFace: String {
+        case display = "ChakraPetch-BoldItalic"
+        case bold = "ChakraPetch-Bold"
+        case medium = "ChakraPetch-SemiBold"
+    }
+
+    static func race(_ size: CGFloat, _ face: RaceFace = .bold, relativeTo style: TextStyle? = nil) -> Font {
+        if let style { return .custom(face.rawValue, size: size, relativeTo: style) }
+        return .custom(face.rawValue, fixedSize: size)
+    }
+}
+
 // MARK: - Color Extensions
 
 public extension Color {
@@ -314,7 +327,7 @@ public struct TireCompoundBadge: View {
             Circle()
                 .strokeBorder(compound.color, lineWidth: max(2.0, size * 0.12))
             Text(compound.shortCode)
-                .font(.system(size: size * 0.48, weight: .black, design: .rounded))
+                .font(.race(size * 0.48))
                 .foregroundStyle(compound.color)
         }
         .frame(width: size, height: size)

@@ -133,7 +133,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                         .foregroundStyle(badgeColor)
                 }
                 Text(store.isLoading ? "LOADING…" : labelText)
-                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .font(.race(12))
                     .tracking(0.4)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
@@ -203,7 +203,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                 }
             } label: {
                 Text(PitWallUIFormatter.formatPlaybackRate(store.syncClock.playbackRate))
-                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .font(.race(12))
                     .monospacedDigit()
                     .frame(minWidth: 44, minHeight: 44)
                     .background(PitWallPalette.cardFill, in: Capsule())
@@ -228,11 +228,11 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                     PitWallPulseDot(color: PitWallPalette.liveRed, diameter: 7, isActive: true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("LIVE CLOCK")
-                            .font(.system(size: 9, weight: .black, design: .rounded))
+                            .font(.race(9))
                             .tracking(0.8)
                             .foregroundStyle(PitWallPalette.liveRed)
                         Text(PitWallUIFormatter.formatWallClock(effective))
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .font(.race(14))
                             .monospacedDigit()
                     }
                 }
@@ -245,7 +245,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
 
             HStack(spacing: 8) {
                 Text(PitWallUIFormatter.formatElapsed(displayedElapsed))
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(.race(11))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(width: 46, alignment: .trailing)
@@ -277,7 +277,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                 .accessibilityLabel("Replay timeline")
 
                 Text(PitWallUIFormatter.formatElapsed(duration))
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(.race(11))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(width: 46, alignment: .leading)
@@ -293,11 +293,11 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
         return HStack(spacing: 8) {
             VStack(alignment: .trailing, spacing: 0) {
                 Text("DELAY")
-                    .font(.system(size: 8.5, weight: .black, design: .rounded))
+                    .font(.race(8.5))
                     .tracking(0.8)
                     .foregroundStyle(.secondary)
                 Text(TimingFormatter.formatDelay(store.syncClock.delayOffsetSeconds))
-                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .font(.race(12))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -326,7 +326,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 11, weight: .bold))
                     Text("Sync to Broadcast")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .font(.race(11))
                         .lineLimit(1)
                 }
                 .foregroundStyle(isAtBroadcastPreset ? PitWallPalette.drsOpenGreen : Color.primary)

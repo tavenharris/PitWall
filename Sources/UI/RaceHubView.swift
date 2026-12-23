@@ -271,7 +271,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .bold))
                 Text(title)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.race(12))
                 Image(systemName: isOn.wrappedValue ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 12))
             }
@@ -317,7 +317,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Text("ACTIVE RACE")
-                            .font(.system(size: 10, weight: .black, design: .rounded))
+                            .font(.race(10))
                             .tracking(0.8)
                             .foregroundStyle(PitWallPalette.drsOpenGreen)
                         if session.isDemo {
@@ -328,7 +328,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                     }
 
                     Text(session.displayTitle)
-                        .font(.title3.weight(.bold))
+                        .font(.race(20, .display, relativeTo: .title3))
 
                     HStack(spacing: 12) {
                         Label(
@@ -383,7 +383,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             if !store.drivers.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("DRIVER ONBOARDS (SYNCED TO ACTIVE RACE)")
-                        .font(.system(size: 9.5, weight: .black, design: .rounded))
+                        .font(.race(9.5))
                         .tracking(0.8)
                         .foregroundStyle(.secondary)
 
@@ -516,7 +516,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(session.countryName)
-                        .font(.title3.weight(.bold))
+                        .font(.race(20, .display, relativeTo: .title3))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text("\(session.circuitShortName) • \(session.sessionName)")
@@ -562,7 +562,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
 
     private func badgePill(_ text: String, tint: Color) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .black, design: .rounded))
+            .font(.race(9.5))
             .tracking(0.6)
             .foregroundStyle(tint)
             .padding(.horizontal, 8)

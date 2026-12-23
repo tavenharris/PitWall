@@ -130,7 +130,7 @@ public struct SettingsView<Store: TelemetryStore>: View {
                     Text("Preferred Default Live Delay")
                     Spacer()
                     Text(TimingFormatter.formatDelay(settings.preferredDelayOffset))
-                        .font(.system(.body, design: .rounded).weight(.bold))
+                        .font(.body.weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(PitWallPalette.drsOpenGreen)
                 }
@@ -151,7 +151,7 @@ public struct SettingsView<Store: TelemetryStore>: View {
                             }
                         } label: {
                             Text(preset == 0 ? "0s" : "\(Int(preset))s")
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .font(.race(12))
                                 .monospacedDigit()
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(

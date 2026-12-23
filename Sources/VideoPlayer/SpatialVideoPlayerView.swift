@@ -351,7 +351,7 @@ public struct SpatialVideoPlayerView: View {
 
             if syncCoordinator != nil {
                 Text(syncLabel)
-                    .font(.system(size: 9, weight: .black, design: .rounded))
+                    .font(.race(9))
                     .tracking(0.6)
                     .foregroundStyle(isMasterFeed ? Color.green : Color.cyan)
                     .padding(.horizontal, 6)
