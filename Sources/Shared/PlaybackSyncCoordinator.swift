@@ -49,6 +49,13 @@ public final class PlaybackSyncCoordinator {
 
     // MARK: - Companion Window Toggles (Race Hub)
 
+    // Avoid bringing already-placed windows to the front on every race selection.
+    @ObservationIgnored public var openCompanionIDs: Set<String> = []
+
+    public func canResumeRace(_ key: Int, loadedSessionKey: Int?) -> Bool {
+        activeRaceLoadGeneration > 0 && activeSession?.sessionKey == key && loadedSessionKey == key
+    }
+
     public var openWorldFeedOnLaunch: Bool {
         didSet { defaults.set(openWorldFeedOnLaunch, forKey: StorageKeys.openWorldFeed) }
     }
@@ -125,6 +132,7 @@ public final class PlaybackSyncCoordinator {
         masterIsPlaying = false
         masterWallClockTimestamp = nil
         hasMasterSignal = false
+        latestCommand = nil
         lastReportedElapsed = 0
         lastReportedPlaying = false
         lastReportedAt = .distantPast

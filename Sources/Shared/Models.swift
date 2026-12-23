@@ -655,6 +655,11 @@ public struct VideoFeedConfig: Codable, Hashable, Sendable, Identifiable {
         self.isMuted = isMuted
     }
 
+    public var isOnboard: Bool {
+        if case .driverOnboard = feedType { return true }
+        return false
+    }
+
     public static let defaultMainBroadcastURL = URL(string: "https://f1tv.formula1.com")!
     public static let mainBroadcastID = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
 
@@ -683,6 +688,44 @@ public struct VideoFeedConfig: Codable, Hashable, Sendable, Identifiable {
             isLocalFallback: false,
             isMuted: true
         )
+    }
+}
+
+/// Scene identity stays stable when a driver changes number or the race URL changes.
+public enum FollowerWindow: Codable, Hashable, Sendable {
+    case onboard(String)
+    case stream(VideoFeedConfig)
+
+    public init?(_ config: VideoFeedConfig) {
+        switch config.feedType {
+        case .mainBroadcast: return nil
+        case .driverOnboard(_, let acronym): self = .onboard(acronym.uppercased())
+        case .customURL, .timingChannel: self = .stream(config)
+        }
+    }
+
+    public func resolve(drivers: [DriverInfo], raceURL: URL) -> VideoFeedConfig? {
+        switch self {
+        case .onboard(let code):
+            guard let driver = drivers.first(where: { $0.acronym.uppercased() == code }) else { return nil }
+            return .driverOnboard(driver: driver, url: raceURL)
+        case .stream(let config): return config
+        }
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case let (.onboard(a), .onboard(b)): a == b
+        case let (.stream(a), .stream(b)): a.url == b.url
+        default: false
+        }
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        switch self {
+        case .onboard(let code): hasher.combine(code)
+        case .stream(let config): hasher.combine(config.url)
+        }
     }
 }
 

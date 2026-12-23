@@ -60,7 +60,10 @@ struct PitWallSpatialApp: App {
                     syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed)
                 }
             )
+            .id(syncCoordinator.activeRaceLoadGeneration)
             .frame(minWidth: 560, minHeight: 340)
+            .onAppear { syncCoordinator.openCompanionIDs.insert(PitWallConstants.mainWorldFeedWindowID) }
+            .onDisappear { syncCoordinator.openCompanionIDs.remove(PitWallConstants.mainWorldFeedWindowID) }
             .task {
                 wireMasterTelemetrySync()
                 await prefetchPastSeasonsIfNeeded()
@@ -71,8 +74,10 @@ struct PitWallSpatialApp: App {
         .defaultSize(width: 820, height: 500)
 
         // MARK: - 3D Volumetric Tabletop Circuit
-        WindowGroup(id: PitWallConstants.volumetricWindowID) {
+        Window("3D Track", id: PitWallConstants.volumetricWindowID) {
             TabletopSceneContainer(store: store)
+            .onAppear { syncCoordinator.openCompanionIDs.insert(PitWallConstants.volumetricWindowID) }
+            .onDisappear { syncCoordinator.openCompanionIDs.remove(PitWallConstants.volumetricWindowID) }
             .task {
                 wireMasterTelemetrySync()
                 await prefetchPastSeasonsIfNeeded()
@@ -83,12 +88,14 @@ struct PitWallSpatialApp: App {
         .defaultSize(width: 1.25, height: 0.72, depth: 1.25, in: .meters)
 
         // MARK: - Selected Driver Telemetry Inspector
-        WindowGroup(id: PitWallConstants.driverInspectorWindowID) {
+        Window("Driver Telemetry", id: PitWallConstants.driverInspectorWindowID) {
             DriverInspectorSceneContainer(
                 store: store,
                 settings: settings,
                 syncCoordinator: syncCoordinator
             )
+            .onAppear { syncCoordinator.openCompanionIDs.insert(PitWallConstants.driverInspectorWindowID) }
+            .onDisappear { syncCoordinator.openCompanionIDs.remove(PitWallConstants.driverInspectorWindowID) }
             .task {
                 wireMasterTelemetrySync()
                 await prefetchPastSeasonsIfNeeded()
@@ -99,18 +106,33 @@ struct PitWallSpatialApp: App {
         .defaultSize(width: 500, height: 640)
 
         // MARK: - Multi-Window Driver Onboards & Custom Streams (Followers)
-        WindowGroup(id: PitWallConstants.videoFeedWindowID, for: VideoFeedConfig.self) { $config in
-            let resolvedConfig = config ?? .mainBroadcast(url: syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL))
-            SpatialVideoPlayerView(
-                config: resolvedConfig,
-                drivers: store.drivers,
-                syncCoordinator: syncCoordinator,
-                isMasterFeed: false,
-                catalogClient: catalogClient,
-                onSyncVideoOffset: { wallClock, elapsed in
-                    syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed)
+        WindowGroup(id: PitWallConstants.videoFeedWindowID, for: FollowerWindow.self) { $window in
+            Group {
+                if case .onboard = window, syncCoordinator.activeSession?.sessionKey != store.selectedSession?.sessionKey {
+                    if let error = store.errorMessage {
+                        ContentUnavailableView("Onboard unavailable", systemImage: "video.slash", description: Text(error))
+                    } else {
+                        ProgressView("Loading race…")
+                    }
+                } else if let window, let config = window.resolve(
+                    drivers: store.drivers,
+                    raceURL: syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
+                ) {
+                    SpatialVideoPlayerView(
+                        config: config,
+                        drivers: store.drivers,
+                        syncCoordinator: syncCoordinator,
+                        isMasterFeed: false,
+                        catalogClient: catalogClient,
+                        onSyncVideoOffset: { wallClock, elapsed in
+                            syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed)
+                        }
+                    )
+                    .id(config.isOnboard ? syncCoordinator.activeRaceLoadGeneration : 0)
+                } else if case .onboard(let code) = window {
+                    ContentUnavailableView("\(code) unavailable for this race", systemImage: "video.slash")
                 }
-            )
+            }
             .frame(minWidth: 560, minHeight: 340)
             .task {
                 wireMasterTelemetrySync()
@@ -122,7 +144,7 @@ struct PitWallSpatialApp: App {
         .defaultSize(width: 820, height: 500)
 
         // MARK: - Settings Window
-        WindowGroup(id: PitWallConstants.settingsWindowID) {
+        Window("Settings", id: PitWallConstants.settingsWindowID) {
             SettingsSceneContainer(store: store, settings: settings)
         }
         .defaultLaunchBehavior(.suppressed)
@@ -290,10 +312,7 @@ private struct RaceHubSceneContainer: View {
             },
             onOpenOnboard: { driver in
                 let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
-                openWindow(
-                    id: PitWallConstants.videoFeedWindowID,
-                    value: VideoFeedConfig.driverOnboard(driver: driver, url: raceURL)
-                )
+                openWindow.openFeed(.driverOnboard(driver: driver, url: raceURL))
             },
             onOpenSettings: {
                 openWindow(id: PitWallConstants.settingsWindowID)
@@ -328,6 +347,12 @@ private struct RaceHubSceneContainer: View {
 
     @MainActor
     private func launchRace(_ session: SessionSummary) async {
+        // Returning from the picker must not reset the master clock or reload the replay.
+        if store.errorMessage == nil,
+           syncCoordinator.canResumeRace(session.sessionKey, loadedSessionKey: store.selectedSession?.sessionKey) {
+            openCompanions()
+            return
+        }
         launchingRace = session
         defer { launchingRace = nil }
 
@@ -351,18 +376,23 @@ private struct RaceHubSceneContainer: View {
 
         syncCoordinator.activateRace(session, videoURL: resolvedURL, isDirectVideoURL: isDirect)
 
-        // Open toggled companion windows immediately, while loading OpenF1 telemetry in parallel.
-        if syncCoordinator.openWorldFeedOnLaunch {
+        openCompanions()
+        await store.loadSession(session)
+    }
+
+    private func openCompanions() {
+        if syncCoordinator.openWorldFeedOnLaunch,
+           !syncCoordinator.openCompanionIDs.contains(PitWallConstants.mainWorldFeedWindowID) {
             openWindow(id: PitWallConstants.mainWorldFeedWindowID)
         }
-        if syncCoordinator.openTrackVolumeOnLaunch {
+        if syncCoordinator.openTrackVolumeOnLaunch,
+           !syncCoordinator.openCompanionIDs.contains(PitWallConstants.volumetricWindowID) {
             openWindow(id: PitWallConstants.volumetricWindowID)
         }
-        if syncCoordinator.openInspectorOnLaunch {
+        if syncCoordinator.openInspectorOnLaunch,
+           !syncCoordinator.openCompanionIDs.contains(PitWallConstants.driverInspectorWindowID) {
             openWindow(id: PitWallConstants.driverInspectorWindowID)
         }
-
-        await store.loadSession(session)
     }
 }
 
@@ -397,10 +427,7 @@ private struct TimingTowerContainer: View {
                 },
                 onOpenOnboard: { driver in
                     let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
-                    openWindow(
-                        id: PitWallConstants.videoFeedWindowID,
-                        value: VideoFeedConfig.driverOnboard(driver: driver, url: raceURL)
-                    )
+                    openWindow.openFeed(.driverOnboard(driver: driver, url: raceURL))
                 }
             )
 
@@ -477,10 +504,7 @@ private struct DriverInspectorSceneContainer: View {
     var body: some View {
         DriverTelemetryInspectorView(store: store) { driver in
             let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
-            openWindow(
-                id: PitWallConstants.videoFeedWindowID,
-                value: VideoFeedConfig.driverOnboard(driver: driver, url: raceURL)
-            )
+            openWindow.openFeed(.driverOnboard(driver: driver, url: raceURL))
         }
     }
 }

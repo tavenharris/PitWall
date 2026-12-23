@@ -238,17 +238,6 @@ public struct SpatialVideoPlayerView: View {
                 handleBackendStateTick()
             }
         }
-        .onChange(of: syncCoordinator?.activeRaceLoadGeneration ?? 0) { _, _ in
-            guard isMasterFeed, let coordinator = syncCoordinator else { return }
-            let targetURL = coordinator.activeRaceVideoURL
-            if targetURL != (resolvedSourcePageURL ?? activeURL) {
-                videoSyncLogger.notice("Master World Feed switching to newly selected race URL: \(targetURL.absoluteString, privacy: .public)")
-                forceWebViewFallback = false
-                didAutoFallbackForError = false
-                needsF1TVSignIn = false
-                loadURL(targetURL)
-            }
-        }
         .onChange(of: syncCoordinator?.latestCommand?.generation ?? 0) { _, newGeneration in
             guard !isMasterFeed, let command = syncCoordinator?.latestCommand, newGeneration != lastAppliedSyncGeneration else {
                 return
@@ -1132,10 +1121,8 @@ public struct SpatialVideoPlayerView: View {
     private func spawnFeed(_ feedConfig: VideoFeedConfig) {
         if let onSpawnFeed {
             onSpawnFeed(feedConfig)
-        } else if case .mainBroadcast = feedConfig.feedType {
-            openWindow(id: PitWallConstants.mainWorldFeedWindowID)
         } else {
-            openWindow(id: PitWallConstants.videoFeedWindowID, value: feedConfig)
+            openWindow.openFeed(feedConfig)
         }
     }
 }

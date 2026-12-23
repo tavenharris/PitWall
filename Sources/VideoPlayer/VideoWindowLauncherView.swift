@@ -2,15 +2,11 @@ import Foundation
 import PitWallShared
 import SwiftUI
 
-/// Control panel for spawning the Main World Feed and any number of Driver Onboard spatial windows
-/// around the 3D tabletop track.
-///
-/// Uses `@Environment(\.openWindow)` targeting `PitWallConstants.videoFeedWindowID` (`"video-feed"`).
+/// Opens the shared World Feed or a follower keyed by driver or stream URL.
 public struct VideoWindowLauncherView: View {
     public let drivers: [DriverInfo]
     public let f1TVBaseURL: URL
-    /// Optional observer invoked with the exact `VideoFeedConfig` passed to `openWindow`.
-    /// Callers should avoid calling `openWindow` with a new `UUID` inside this closure to prevent duplicate windows.
+    /// Optional observer called after routing the feed to its window.
     public let onOpenFeed: ((VideoFeedConfig) -> Void)?
 
     @Environment(\.openWindow) private var openWindow
@@ -333,11 +329,18 @@ public struct VideoWindowLauncherView: View {
     // MARK: - Window Spawning
 
     private func launch(_ config: VideoFeedConfig) {
-        if case .mainBroadcast = config.feedType {
-            openWindow(id: PitWallConstants.mainWorldFeedWindowID)
-        } else {
-            openWindow(id: PitWallConstants.videoFeedWindowID, value: config)
-        }
+        openWindow.openFeed(config)
         onOpenFeed?(config)
+    }
+}
+
+extension OpenWindowAction {
+    @MainActor
+    func openFeed(_ config: VideoFeedConfig) {
+        if let follower = FollowerWindow(config) {
+            self(id: PitWallConstants.videoFeedWindowID, value: follower)
+        } else {
+            self(id: PitWallConstants.mainWorldFeedWindowID)
+        }
     }
 }
