@@ -236,8 +236,9 @@ public enum TimingSnapshotBuilder: Sendable {
             }
 
             // Track progress fraction for classification ordering & live gaps.
-            let pos = ringBuffer.interpolatedPosition(for: driverNumber, at: timestamp)
-            let trackFraction: Double? = pos.flatMap { trackArc.fraction(for: $0) }
+            let rawPos = ringBuffer.interpolatedPosition(for: driverNumber, at: timestamp)
+            let validPos = rawPos.flatMap { TrackArcTable.isZeroPlaceholder($0) ? nil : $0 }
+            let trackFraction: Double? = validPos.flatMap { trackArc.fraction(for: $0) }
             let completedLapBase = Double(max(driverLapNumber - 1, 0))
             let hasData = activeLap != nil || trackFraction != nil
             let progressScore: Double
@@ -448,22 +449,34 @@ public enum TimingSnapshotBuilder: Sendable {
             let isFlagRelevant = !rawFlag.isEmpty
                 || upperCat.contains("SAFETYCAR")
                 || upperCat.contains("FLAG")
+                || upperCat.contains("SESSIONSTATUS")
                 || upperText.contains("SAFETY CAR")
                 || upperText.contains("VIRTUAL SAFETY CAR")
                 || upperText.contains("VSC")
                 || upperText.contains("GREEN LIGHT")
                 || upperText.contains("TRACK CLEAR")
                 || upperText.contains("RED FLAG")
+                || upperText.contains("SESSION ABORTED")
+                || upperText.contains("RACE SUSPENDED")
+                || upperText.contains("SESSION STARTED")
                 || upperText.contains("CHEQUERED FLAG")
                 || upperText.contains("CHECKERED FLAG")
 
             guard isFlagRelevant else { continue }
+
+            let isStewardOrNote = upperText.contains("INFRINGEMENT")
+                || upperText.contains("NOTED")
+                || upperText.contains("INVESTIGATION")
+                || upperText.contains("PENALTY")
+                || upperText.contains("NO FURTHER")
+            if isStewardOrNote { continue }
 
             let parsed = TrackFlagStatus.from(openF1Flag: msg.flag, category: msg.category, message: msg.message)
             let isClearMessage = rawFlag.contains("CLEAR")
                 || rawFlag == "GREEN"
                 || upperText.contains("GREEN LIGHT")
                 || upperText.contains("TRACK CLEAR")
+                || (globalFlag == .red && upperText.contains("SESSION STARTED"))
 
             // Sector-scoped flag (must not overwrite unrelated global states like Safety Car).
             if upperScope == "SECTOR" || msg.sector != nil {
@@ -601,5 +614,66 @@ struct TrackArcTable {
             }
         }
         return min(max(cumulative[bestIdx] / totalLength, 0.0), 0.999999)
+    }
+
+    static func isZeroPlaceholder(_ point: SIMD3<Float>) -> Bool {
+        abs(point.x) < 1e-3 && abs(point.y) < 1e-3 && abs(point.z) < 1e-3
+    }
+}
+
+/// Interpolates a raw 3D point along a closed circuit polyline given a normalized lap fraction `[0, 1)`.
+struct TrackPositionInterpolator {
+    let points: [SIMD3<Float>]
+    let cumulative: [Double]
+    let totalLength: Double
+
+    init(points: [SIMD3<Float>]) {
+        guard points.count >= 2 else {
+            self.points = []
+            self.cumulative = []
+            self.totalLength = 0
+            return
+        }
+        var cum = Array(repeating: 0.0, count: points.count + 1)
+        var total = 0.0
+        for i in 1..<points.count {
+            let dx = Double(points[i].x - points[i - 1].x)
+            let dy = Double(points[i].y - points[i - 1].y)
+            total += sqrt(dx * dx + dy * dy)
+            cum[i] = total
+        }
+        let dx = Double(points[0].x - points[points.count - 1].x)
+        let dy = Double(points[0].y - points[points.count - 1].y)
+        total += sqrt(dx * dx + dy * dy)
+        cum[points.count] = total
+
+        self.points = points
+        self.cumulative = cum
+        self.totalLength = total
+    }
+
+    func position(atFraction fraction: Double) -> SIMD3<Float>? {
+        guard points.count >= 2, totalLength > 1e-4 else { return nil }
+        let mod = fraction.truncatingRemainder(dividingBy: 1.0)
+        let wrapped = mod < 0 ? mod + 1.0 : mod
+        let targetDist = wrapped * totalLength
+
+        var low = 0
+        var high = points.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if cumulative[mid] <= targetDist {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        let segStart = cumulative[low]
+        let segEnd = cumulative[low + 1]
+        let segLen = max(segEnd - segStart, 1e-6)
+        let t = Float(min(max((targetDist - segStart) / segLen, 0.0), 1.0))
+        let a = points[low]
+        let b = points[(low + 1) % points.count]
+        return a + (b - a) * t
     }
 }

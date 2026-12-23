@@ -258,11 +258,20 @@ public enum TrackFlagStatus: String, Codable, Hashable, Sendable {
             }
             return .safetyCar
         }
+        let isStewardOrNote = m.contains("INFRINGEMENT")
+            || m.contains("NOTED")
+            || m.contains("INVESTIGATION")
+            || m.contains("PENALTY")
+            || m.contains("NO FURTHER")
+
         if f.contains("CHEQUERED") || f.contains("CHECKERED")
             || m.contains("CHEQUERED FLAG") || m.contains("CHECKERED FLAG") {
             return .chequered
         }
-        if f == "RED" || f.contains("RED FLAG") || m.contains("RED FLAG") { return .red }
+        if !isStewardOrNote {
+            if m.contains("SESSION ABORTED") || m.contains("RACE SUSPENDED") { return .red }
+            if f == "RED" || f.contains("RED FLAG") || m.contains("RED FLAG") { return .red }
+        }
         if f.contains("DOUBLE") { return .doubleYellow }
         if f.contains("YELLOW") { return .yellow }
         return .green

@@ -113,16 +113,16 @@ public enum RaceGraphBuilder: Sendable {
 
         for entry in orderedEntries {
             let driverNum = entry.driverNumber
-            let pos = ringBuffer.interpolatedPosition(for: driverNum, at: timestamp)
+            let rawPos = ringBuffer.interpolatedPosition(for: driverNum, at: timestamp)
+            let validPos = rawPos.flatMap { TrackArcTable.isZeroPlaceholder($0) ? nil : $0 }
             let lap = activeLapByDriver[driverNum]
             let fraction: Double
-            if let pos, let f = trackArc.fraction(for: pos) {
+            if let validPos, let f = trackArc.fraction(for: validPos) {
                 fraction = f
             } else if let lap, let start = lap.dateStart {
                 let elapsed = max(0, timestamp.timeIntervalSince(start))
                 fraction = (elapsed / lapSeconds).truncatingRemainder(dividingBy: 1.0)
             } else {
-                // Spread deterministically if neither position nor lap start is available.
                 fraction = 0
             }
             let lapBase = Double(max((lap?.lapNumber ?? max(snapshot.lapNumber, 1)) - 1, 0))

@@ -80,4 +80,76 @@ struct FlagAndFinishTests {
         #expect(snap.flagStatus == .green)
         #expect(snap.positions.first?.isFinished == false)
     }
+
+    @MainActor @Test func monacoRedFlagRestartAndInfringementNoteFlow() {
+        let start = Date(timeIntervalSince1970: 1_780_837_200) // 2026-06-07T13:00:00Z
+        let scheduledEnd = start.addingTimeInterval(7200)    // 15:00:00Z (scheduled 2h cutoff)
+        let redFlagTime = start.addingTimeInterval(5707)     // 14:35:07Z
+        let trackClearTime = start.addingTimeInterval(7248)  // 15:00:48Z
+        let restartTime = start.addingTimeInterval(7920)     // 15:12:00Z
+        let noteTime = start.addingTimeInterval(8375)        // 15:19:35Z (RED FLAG INFRINGEMENT)
+        let finishTime = start.addingTimeInterval(8803)      // 15:26:43Z
+
+        let ver = DriverInfo(driverNumber: 3, acronym: "VER", fullName: "Max Verstappen", teamColorHex: "3671C6")
+        let rc = [
+            OpenF1RaceControl(date: redFlagTime, lapNumber: 68, category: "SessionStatus", message: "SESSION ABORTED"),
+            OpenF1RaceControl(date: redFlagTime, lapNumber: 68, category: "Other", message: "RED FLAG - RACE SUSPENDED"),
+            OpenF1RaceControl(date: trackClearTime, lapNumber: 68, category: "Flag", flag: "CLEAR", message: "TRACK CLEAR"),
+            OpenF1RaceControl(date: restartTime, lapNumber: 68, category: "SessionStatus", message: "SESSION STARTED"),
+            OpenF1RaceControl(date: noteTime, lapNumber: 73, category: "Other", message: "INCIDENT INVOLVING CAR 6 (HAD) NOTED - RED FLAG INFRINGEMENT"),
+            OpenF1RaceControl(date: finishTime, lapNumber: 78, category: "Flag", flag: "CHEQUERED", scope: "Track", message: "CHEQUERED FLAG")
+        ]
+        let laps = [
+            OpenF1Lap(driverNumber: 3, lapNumber: 73, dateStart: noteTime.addingTimeInterval(-30), lapDuration: 78.0)
+        ]
+
+        // 1. Session end extends past the scheduled 2-hour cutoff.
+        let resolvedEnd = LiveTelemetryStore.resolveActualSessionEnd(
+            scheduledStart: start,
+            scheduledEnd: scheduledEnd,
+            laps: laps,
+            positions: [],
+            pitStops: [],
+            raceControl: rc
+        )
+        #expect(resolvedEnd >= finishTime)
+
+        let ring = TelemetryRingBuffer()
+        // 2. Active red flag during stoppage.
+        let duringRed = TimingSnapshotBuilder.build(
+            at: redFlagTime.addingTimeInterval(60),
+            drivers: [ver], laps: laps, stints: [], pitStops: [], raceControl: rc, circuit: nil, ringBuffer: ring
+        )
+        #expect(duringRed.flagStatus == .red)
+
+        // 3. Green flag after restart even when steward notes a "RED FLAG INFRINGEMENT".
+        let duringRestart = TimingSnapshotBuilder.build(
+            at: noteTime.addingTimeInterval(5),
+            drivers: [ver], laps: laps, stints: [], pitStops: [], raceControl: rc, circuit: nil, ringBuffer: ring
+        )
+        #expect(duringRestart.flagStatus == .green)
+
+        // 4. Chequered flag after finish.
+        let afterFinish = TimingSnapshotBuilder.build(
+            at: finishTime.addingTimeInterval(10),
+            drivers: [ver], laps: laps, stints: [], pitStops: [], raceControl: rc, circuit: nil, ringBuffer: ring
+        )
+        #expect(afterFinish.flagStatus == .chequered)
+    }
+
+    @Test func trackPositionInterpolatorHandlesWrapAndZeroPlaceholder() {
+        #expect(TrackArcTable.isZeroPlaceholder(.zero))
+        #expect(!TrackArcTable.isZeroPlaceholder(SIMD3<Float>(-1448, -197, 749)))
+
+        let square = TrackPositionInterpolator(points: [
+            SIMD3<Float>(0, 0, 0),
+            SIMD3<Float>(100, 0, 0),
+            SIMD3<Float>(100, 100, 0),
+            SIMD3<Float>(0, 100, 0)
+        ])
+        let halfway = square.position(atFraction: 0.5)
+        #expect(halfway != nil)
+        #expect(abs((halfway?.x ?? 0) - 100) < 0.01)
+        #expect(abs((halfway?.y ?? 0) - 100) < 0.01)
+    }
 }

@@ -55,6 +55,9 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private var lastPrefetchCheckTime: Date = .distantPast
     @ObservationIgnored private var timingRebuildAccumulator: TimeInterval = 0
     @ObservationIgnored private var driversByNumber: [Int: DriverInfo] = [:]
+    @ObservationIgnored private var trackPositionInterpolator: TrackPositionInterpolator?
+    @ObservationIgnored private var fallbackLapsByDriver: [Int: [OpenF1Lap]] = [:]
+    @ObservationIgnored private var fallbackMedianLapSeconds: TimeInterval = 90.0
 
     public init(
         openF1Client: OpenF1Client = OpenF1Client(),
@@ -114,6 +117,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         pitStops = sample.pitStops
         raceControl = sample.raceControl
         retirementTimes = OpenF1Result.retirementTimes(results: [], laps: [], messages: raceControl)
+        rebuildPositionFallbackIndex()
 
         ringBuffer.clear()
         ringBuffer.appendLocations(sample.locationSamples)
@@ -152,7 +156,11 @@ public final class LiveTelemetryStore: TelemetryStore {
     // MARK: - TelemetryStore Queries
 
     public func interpolatedPosition(for driverNumber: Int, at timestamp: Date) -> SIMD3<Float>? {
-        ringBuffer.interpolatedPosition(for: driverNumber, at: timestamp)
+        if let raw = ringBuffer.interpolatedPosition(for: driverNumber, at: timestamp),
+           !TrackArcTable.isZeroPlaceholder(raw) {
+            return raw
+        }
+        return estimatedTrackPosition(for: driverNumber, at: timestamp)
     }
 
     public func latestFrame(for driverNumber: Int, at timestamp: Date) -> TelemetryFrame? {
@@ -444,7 +452,14 @@ public final class LiveTelemetryStore: TelemetryStore {
             guard activeGeneration == sessionGeneration else { return }
 
             let fullStart = session.dateStart
-            let fullEnd = max(session.dateEnd, fullStart.addingTimeInterval(120.0))
+            let fullEnd = Self.resolveActualSessionEnd(
+                scheduledStart: fullStart,
+                scheduledEnd: session.dateEnd,
+                laps: fetchedLaps,
+                positions: fetchedPositions,
+                pitStops: fetchedPits,
+                raceControl: fetchedRC
+            )
             let fullDuration = fullEnd.timeIntervalSince(fullStart)
             let initialSpan = min(fullDuration, 120.0)
 
@@ -501,6 +516,7 @@ public final class LiveTelemetryStore: TelemetryStore {
             pitStops = fetchedPits
             raceControl = fetchedRC
             retirementTimes = OpenF1Result.retirementTimes(results: results, laps: fetchedLaps, messages: fetchedRC)
+            rebuildPositionFallbackIndex()
 
             loadedWindow = nil
             installWindow(activeStart...activeEnd, locations: fetchedLocations, cars: fetchedCarData)
@@ -725,5 +741,121 @@ public final class LiveTelemetryStore: TelemetryStore {
             positionHistory: positionHistory,
             retirementTimes: retirementTimes
         )
+    }
+
+    // MARK: - Actual Session End & Lap-Progress Position Fallback
+
+    /// Extends OpenF1's scheduled `date_end` (often fixed at 2 hours) to cover red-flag delays,
+    /// restarts, and late finishes using actual lap, position, pit, and flag timestamps.
+    static func resolveActualSessionEnd(
+        scheduledStart: Date,
+        scheduledEnd: Date,
+        laps: [OpenF1Lap],
+        positions: [OpenF1Position],
+        pitStops: [OpenF1Pit],
+        raceControl: [OpenF1RaceControl]
+    ) -> Date {
+        var actualEnd = max(scheduledEnd, scheduledStart.addingTimeInterval(120.0))
+        for lap in laps {
+            if let start = lap.dateStart {
+                let dur = (lap.lapDuration ?? 0).isFinite && (lap.lapDuration ?? 0) > 0 ? (lap.lapDuration ?? 0) : 0
+                actualEnd = max(actualEnd, start.addingTimeInterval(dur))
+            }
+        }
+        for pos in positions {
+            actualEnd = max(actualEnd, pos.date)
+        }
+        for pit in pitStops {
+            actualEnd = max(actualEnd, pit.date)
+        }
+        for msg in raceControl {
+            let upperCat = (msg.category ?? "").uppercased()
+            let hasFlag = !(msg.flag ?? "").isEmpty
+            if hasFlag || upperCat.contains("SESSIONSTATUS") || upperCat.contains("SAFETYCAR") || upperCat.contains("FLAG") {
+                actualEnd = max(actualEnd, msg.date)
+            }
+        }
+        return actualEnd
+    }
+
+    private func rebuildPositionFallbackIndex() {
+        trackPositionInterpolator = circuit.map { TrackPositionInterpolator(points: $0.trackPoints) }
+
+        var byDriver: [Int: [OpenF1Lap]] = [:]
+        var validDurs: [TimeInterval] = []
+        for lap in laps {
+            if lap.dateStart != nil {
+                byDriver[lap.driverNumber, default: []].append(lap)
+            }
+            if let d = lap.lapDuration, d.isFinite, d > 10.0, d < 600.0 {
+                validDurs.append(d)
+            }
+        }
+        for key in byDriver.keys {
+            byDriver[key]?.sort {
+                if let a = $0.dateStart, let b = $1.dateStart, a != b { return a < b }
+                return $0.lapNumber < $1.lapNumber
+            }
+        }
+        fallbackLapsByDriver = byDriver
+        if !validDurs.isEmpty {
+            let sorted = validDurs.sorted()
+            let mid = sorted.count / 2
+            fallbackMedianLapSeconds = sorted.count.isMultiple(of: 2)
+                ? (sorted[mid - 1] + sorted[mid]) * 0.5
+                : sorted[mid]
+        } else {
+            fallbackMedianLapSeconds = 90.0
+        }
+    }
+
+    private func estimatedTrackPosition(for driverNumber: Int, at timestamp: Date) -> SIMD3<Float>? {
+        guard let interpolator = trackPositionInterpolator else { return nil }
+        if let retiredAt = retirementTimes[driverNumber], retiredAt <= timestamp {
+            return nil
+        }
+
+        // During a red flag stoppage, keep cars neatly queued along start/finish instead of hiding them.
+        if timingSnapshot.flagStatus == .red {
+            let slot = timingSnapshot.positions.firstIndex(where: { $0.driverNumber == driverNumber })
+                ?? drivers.firstIndex(where: { $0.driverNumber == driverNumber })
+                ?? 0
+            let queuedFrac = 0.992 - Double(slot) * 0.004
+            return interpolator.position(atFraction: queuedFrac)
+        }
+
+        guard let driverLaps = fallbackLapsByDriver[driverNumber], !driverLaps.isEmpty else {
+            return nil
+        }
+        // Binary search latest lap with dateStart <= timestamp.
+        var low = 0
+        var high = driverLaps.count - 1
+        var matched: OpenF1Lap?
+        while low <= high {
+            let mid = (low + high) / 2
+            if let start = driverLaps[mid].dateStart, start <= timestamp {
+                matched = driverLaps[mid]
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        guard let lap = matched, let start = lap.dateStart else {
+            return nil
+        }
+
+        let lapDuration: TimeInterval = {
+            if let d = lap.lapDuration, d.isFinite, d > 10.0, d < 600.0 { return d }
+            let s1 = lap.durationSector1 ?? 0
+            let s2 = lap.durationSector2 ?? 0
+            let s3 = lap.durationSector3 ?? 0
+            if s1 > 0 && s2 > 0 && s3 > 0 { return s1 + s2 + s3 }
+            return fallbackMedianLapSeconds
+        }()
+
+        let elapsed = max(0, timestamp.timeIntervalSince(start))
+        // If the lap ran far longer than normal (e.g. sitting stopped before restart), park cleanly at start/finish.
+        let fraction = elapsed > lapDuration * 1.1 ? 0.995 : min(max(elapsed / lapDuration, 0.0), 0.999)
+        return interpolator.position(atFraction: fraction)
     }
 }
