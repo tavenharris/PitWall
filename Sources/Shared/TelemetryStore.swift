@@ -48,7 +48,7 @@ public protocol TelemetryStore: AnyObject, Observable {
     func advanceClock(by deltaSeconds: TimeInterval)
 
     // MARK: - Strategy & Telemetry Graphs
-    func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval) -> CircleOfDoomData
+    func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval, at timestamp: Date?) -> CircleOfDoomData
     func raceTraceData(baseline: RaceTraceBaseline, referenceDriverNumber: Int?) -> RaceTraceData
     func positionTraceData() -> PositionTraceData
     func tyreStrategyData() -> TyreStrategyData
@@ -76,7 +76,10 @@ public extension TelemetryStore {
     }
 
     var estimatedPitLossSeconds: TimeInterval { 22.0 }
-    func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval) -> CircleOfDoomData { .empty }
+    func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval) -> CircleOfDoomData {
+        circleOfDoomData(focusDriverNumber: focusDriverNumber, pitLossSeconds: pitLossSeconds, at: nil)
+    }
+    func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval, at timestamp: Date?) -> CircleOfDoomData { .empty }
     func raceTraceData(baseline: RaceTraceBaseline, referenceDriverNumber: Int?) -> RaceTraceData { .empty }
     func positionTraceData() -> PositionTraceData { .empty }
     func tyreStrategyData() -> TyreStrategyData { .empty }

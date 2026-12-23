@@ -67,15 +67,48 @@ public enum RaceGraphBuilder: Sendable {
         circuit: CircuitLayout?,
         ringBuffer: TelemetryRingBuffer
     ) -> CircleOfDoomData {
-        let trackArc = TrackArcTable(points: circuit?.trackPoints ?? [])
-        let cleanLapDurations = laps
-            .filter { $0.isPitOutLap != true }
-            .compactMap(\.lapDuration)
-            .filter { $0.isFinite && $0 > 10.0 && $0 < 600.0 }
-        let fallbackDurations = laps
-            .compactMap(\.lapDuration)
-            .filter { $0.isFinite && $0 > 10.0 && $0 < 600.0 }
-        let lapSeconds = median(of: cleanLapDurations) ?? median(of: fallbackDurations) ?? 90.0
+        buildCircleOfDoom(
+            at: timestamp,
+            focusDriverNumber: focusDriverNumber,
+            pitLossSeconds: pitLossSeconds,
+            trafficWindowSeconds: trafficWindowSeconds,
+            snapshot: snapshot,
+            drivers: drivers,
+            laps: laps,
+            circuit: circuit,
+            ringBuffer: ringBuffer,
+            cachedArcTable: nil,
+            cachedLapSeconds: nil,
+            positionLookup: nil
+        )
+    }
+
+    static func buildCircleOfDoom(
+        at timestamp: Date,
+        focusDriverNumber: Int?,
+        pitLossSeconds: TimeInterval,
+        trafficWindowSeconds: TimeInterval = defaultTrafficWindowSeconds,
+        snapshot: TimingSnapshot,
+        drivers: [DriverInfo],
+        laps: [OpenF1Lap],
+        circuit: CircuitLayout?,
+        ringBuffer: TelemetryRingBuffer,
+        cachedArcTable: TrackArcTable?,
+        cachedLapSeconds: TimeInterval?,
+        positionLookup: ((Int, Date) -> SIMD3<Float>?)?
+    ) -> CircleOfDoomData {
+        let trackArc = cachedArcTable ?? TrackArcTable(points: circuit?.trackPoints ?? [])
+        let lapSeconds: TimeInterval = {
+            if let cachedLapSeconds, cachedLapSeconds > 10.0 { return cachedLapSeconds }
+            let cleanLapDurations = laps
+                .filter { $0.isPitOutLap != true }
+                .compactMap(\.lapDuration)
+                .filter { $0.isFinite && $0 > 10.0 && $0 < 600.0 }
+            let fallbackDurations = laps
+                .compactMap(\.lapDuration)
+                .filter { $0.isFinite && $0 > 10.0 && $0 < 600.0 }
+            return median(of: cleanLapDurations) ?? median(of: fallbackDurations) ?? 90.0
+        }()
 
         let clampedPitLoss = min(max(pitLossSeconds, 8.0), 45.0)
         let positions = snapshot.positions
@@ -113,7 +146,7 @@ public enum RaceGraphBuilder: Sendable {
 
         for entry in orderedEntries {
             let driverNum = entry.driverNumber
-            let rawPos = ringBuffer.interpolatedPosition(for: driverNum, at: timestamp)
+            let rawPos = positionLookup?(driverNum, timestamp) ?? ringBuffer.interpolatedPosition(for: driverNum, at: timestamp)
             let validPos = rawPos.flatMap { TrackArcTable.isZeroPlaceholder($0) ? nil : $0 }
             let lap = activeLapByDriver[driverNum]
             let fraction: Double

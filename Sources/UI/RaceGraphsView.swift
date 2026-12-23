@@ -302,7 +302,53 @@ private struct GraphDriverFilterBar: View {
     }
 }
 
-// MARK: - 1. Circle of Doom (Minimal Auto-Pit-Loss Radar)
+// MARK: - 1. Circle of Doom (Smooth 60fps Auto-Pit-Loss Radar)
+
+/// Non-observable anchor extrapolating replay time between store clock ticks for jitter-free Canvas rendering.
+@MainActor
+private final class CircleOfDoomClockAnchor {
+    private var lastPlaybackTime: Date?
+    private var lastWallTime: TimeInterval = 0
+    private var lastMode: PlaybackMode?
+    private var lastRate: Double = 1.0
+
+    func resolveTimestamp(clock: SyncClockState, now: Date) -> Date {
+        switch clock.playbackMode {
+        case .live:
+            reset()
+            return clock.effectiveTimestamp(referenceNow: now)
+        case .replay:
+            guard clock.isPlaying else {
+                reset()
+                return clock.effectiveTimestamp()
+            }
+            let wallNow = now.timeIntervalSinceReferenceDate
+            if lastPlaybackTime != clock.currentPlaybackTime
+                || lastMode != clock.playbackMode
+                || lastRate != clock.playbackRate
+            {
+                lastPlaybackTime = clock.currentPlaybackTime
+                lastWallTime = wallNow
+                lastMode = clock.playbackMode
+                lastRate = clock.playbackRate
+            }
+            // Allow smooth coasting between slower store/video ticks without overshooting on stalls.
+            let elapsed = min(max(wallNow - lastWallTime, 0), 1.25)
+            let smoothPlayback = clock.currentPlaybackTime.addingTimeInterval(elapsed * clock.playbackRate)
+            let delayed = smoothPlayback.addingTimeInterval(clock.delayOffsetSeconds)
+            if clock.sessionEndTime > clock.sessionStartTime {
+                return min(max(delayed, clock.sessionStartTime), clock.sessionEndTime)
+            }
+            return delayed
+        }
+    }
+
+    private func reset() {
+        lastPlaybackTime = nil
+        lastWallTime = 0
+        lastMode = nil
+    }
+}
 
 @MainActor
 private struct CircleOfDoomPanel<Store: TelemetryStore>: View {
@@ -310,14 +356,32 @@ private struct CircleOfDoomPanel<Store: TelemetryStore>: View {
     let focusDriverNumber: Int?
     let orderedDrivers: [DriverInfo]
 
+    @State private var clockAnchor = CircleOfDoomClockAnchor()
+
+    private var shouldAnimate: Bool {
+        store.syncClock.playbackMode.isLive || store.syncClock.isPlaying
+    }
+
     var body: some View {
-        let autoPitLoss = store.estimatedPitLossSeconds
-        let data = store.circleOfDoomData(focusDriverNumber: focusDriverNumber, pitLossSeconds: autoPitLoss)
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldAnimate)) { timeline in
+            let renderTime = clockAnchor.resolveTimestamp(clock: store.syncClock, now: timeline.date)
+            let autoPitLoss = store.estimatedPitLossSeconds
+            let data = store.circleOfDoomData(
+                focusDriverNumber: focusDriverNumber,
+                pitLossSeconds: autoPitLoss,
+                at: renderTime
+            )
+            radarContent(data: data)
+        }
+    }
+
+    private func radarContent(data: CircleOfDoomData) -> some View {
         let focusCar = data.cars.first(where: \.isFocusCar)
         let focusDriver = data.focusDriverNumber.flatMap { store.driver(for: $0) }
         let hasTraffic = !data.trafficCars.isEmpty
+        let activeCars = data.cars.filter { !$0.isRetired }
 
-        GeometryReader { geo in
+        return GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             let compact = side < 310
             let center = CGPoint(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
@@ -326,7 +390,7 @@ private struct CircleOfDoomPanel<Store: TelemetryStore>: View {
             let scale = min(max(side / 360.0, 0.62), 1.35)
 
             ZStack {
-                // Polar track, pit-loss arc, and traffic danger band
+                // Single-pass Canvas rendering track ring, arcs, rejoin marker, car dots, and labels at 60fps
                 Canvas { context, _ in
                     let trackWidth = max(6, 11 * scale)
                     let trackRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
@@ -343,6 +407,8 @@ private struct CircleOfDoomPanel<Store: TelemetryStore>: View {
                         context.stroke(tick, with: .color(.white.opacity(i == 0 ? 0.92 : 0.16)), lineWidth: i == 0 ? 2.5 : 0.9)
                     }
 
+                    let bandColor = hasTraffic ? PitWallPalette.drsAvailableAmber : PitWallPalette.drsOpenGreen
+
                     if let rejoinFrac = data.predictedRejoinFraction {
                         let spanFrac = min(0.95, data.pitLossSeconds / max(data.estimatedLapSeconds, 1.0))
                         let startAngle = angleForFraction(rejoinFrac)
@@ -358,7 +424,6 @@ private struct CircleOfDoomPanel<Store: TelemetryStore>: View {
                         let bandHalfFrac = data.trafficWindowSeconds / max(data.estimatedLapSeconds, 1.0)
                         let bandStart = angleForFraction(rejoinFrac - bandHalfFrac)
                         let bandEnd = Angle(radians: bandStart.radians + bandHalfFrac * 4.0 * .pi)
-                        let bandColor = hasTraffic ? PitWallPalette.drsAvailableAmber : PitWallPalette.drsOpenGreen
                         var trafficArc = Path()
                         trafficArc.addArc(center: center, radius: radius, startAngle: bandStart, endAngle: bandEnd, clockwise: false)
                         context.stroke(
@@ -366,10 +431,97 @@ private struct CircleOfDoomPanel<Store: TelemetryStore>: View {
                             with: .color(bandColor.opacity(0.75)),
                             style: StrokeStyle(lineWidth: max(10, 15 * scale), lineCap: .butt)
                         )
+
+                        // Rejoin ring pin
+                        let pinPt = point(center: center, radius: radius, angle: angleForFraction(rejoinFrac))
+                        let pinSize = max(12, 18 * scale)
+                        let pinRect = CGRect(x: pinPt.x - pinSize * 0.5, y: pinPt.y - pinSize * 0.5, width: pinSize, height: pinSize)
+                        context.stroke(Path(ellipseIn: pinRect), with: .color(bandColor), lineWidth: 2.0)
+                    }
+
+                    // Draw non-focus cars first, then focus car cleanly on top
+                    let drawOrder = activeCars.enumerated().sorted { lhs, rhs in
+                        if lhs.element.isFocusCar != rhs.element.isFocusCar {
+                            return !lhs.element.isFocusCar
+                        }
+                        return lhs.offset < rhs.offset
+                    }
+
+                    for (idx, car) in drawOrder {
+                        let angle = angleForFraction(car.lapFraction)
+                        let dotPt = point(center: center, radius: radius, angle: angle)
+                        let driver = store.driver(for: car.driverNumber)
+                        let teamColor = driver.map { Color(pitWallRGB: $0.teamColorRGB) } ?? .white
+                        let dotSize = car.isFocusCar
+                            ? max(11, 15 * scale)
+                            : (car.inRejoinTraffic ? max(9, 12 * scale) : max(7, 9.5 * scale))
+                        let dotRect = CGRect(
+                            x: dotPt.x - dotSize * 0.5,
+                            y: dotPt.y - dotSize * 0.5,
+                            width: dotSize,
+                            height: dotSize
+                        )
+
+                        context.fill(Path(ellipseIn: dotRect), with: .color(teamColor))
+                        context.stroke(
+                            Path(ellipseIn: dotRect),
+                            with: .color(car.isFocusCar ? .white : (car.inRejoinTraffic ? PitWallPalette.drsAvailableAmber : .black.opacity(0.55))),
+                            lineWidth: car.isFocusCar ? 2.0 : (car.inRejoinTraffic ? 1.6 : 0.8)
+                        )
+
+                        if !compact || car.isFocusCar || car.inRejoinTraffic {
+                            let labelOffset: CGFloat = car.isFocusCar ? (21 * scale) : (idx.isMultiple(of: 2) ? (19 * scale) : (-19 * scale))
+                            let labelPt = point(center: center, radius: radius + labelOffset, angle: angle)
+                            let acronym = driver?.acronym ?? "#\(car.driverNumber)"
+                            let fontSize = max(7.5, (car.isFocusCar ? 10 : 8) * scale)
+                            let textColor: Color = car.isFocusCar
+                                ? .white
+                                : (car.inRejoinTraffic ? PitWallPalette.drsAvailableAmber : .white.opacity(0.84))
+                            let resolved = context.resolve(
+                                Text(acronym)
+                                    .font(.race(fontSize))
+                                    .foregroundStyle(textColor)
+                            )
+                            let textSize = resolved.measure(in: CGSize(width: 80, height: 24))
+                            let pillRect = CGRect(
+                                x: labelPt.x - textSize.width * 0.5 - 4,
+                                y: labelPt.y - textSize.height * 0.5 - 1.5,
+                                width: textSize.width + 8,
+                                height: textSize.height + 3
+                            )
+                            context.fill(
+                                Path(roundedRect: pillRect, cornerRadius: pillRect.height * 0.5),
+                                with: .color(car.isFocusCar ? teamColor.opacity(0.88) : .black.opacity(0.50))
+                            )
+                            context.draw(resolved, at: labelPt, anchor: .center)
+                        }
                     }
                 }
+                .contentShape(Rectangle())
+                .gesture(
+                    SpatialTapGesture().onEnded { value in
+                        let tapPt = value.location
+                        let hitRadius = max(20, 24 * scale)
+                        let hitRadiusSq = hitRadius * hitRadius
+                        var closestDriver: Int?
+                        var bestDistSq = hitRadiusSq
+                        for car in activeCars {
+                            let dotPt = point(center: center, radius: radius, angle: angleForFraction(car.lapFraction))
+                            let dx = tapPt.x - dotPt.x
+                            let dy = tapPt.y - dotPt.y
+                            let d2 = dx * dx + dy * dy
+                            if d2 < bestDistSq {
+                                bestDistSq = d2
+                                closestDriver = car.driverNumber
+                            }
+                        }
+                        if let closestDriver {
+                            store.selectDriver(closestDriver)
+                        }
+                    }
+                )
 
-                // Center readout (no right column)
+                // Center readout
                 VStack(spacing: max(2, 3 * scale)) {
                     Text(String(format: "−%.1fs", data.pitLossSeconds))
                         .font(.race(max(18, 28 * scale), .display))
@@ -396,61 +548,7 @@ private struct CircleOfDoomPanel<Store: TelemetryStore>: View {
                         )
                 }
                 .position(center)
-
-                // Rejoin marker
-                if let rejoinFrac = data.predictedRejoinFraction {
-                    let pt = point(center: center, radius: radius, angle: angleForFraction(rejoinFrac))
-                    let bandColor = hasTraffic ? PitWallPalette.drsAvailableAmber : PitWallPalette.drsOpenGreen
-                    Circle()
-                        .strokeBorder(bandColor, lineWidth: 2)
-                        .frame(width: max(12, 18 * scale), height: max(12, 18 * scale))
-                        .position(pt)
-                        .allowsHitTesting(false)
-                }
-
-                // Interactive car dots (tap any dot to switch focus car)
-                let activeCars = data.cars.filter { !$0.isRetired }
-                ForEach(Array(activeCars.enumerated()), id: \.element.id) { idx, car in
-                    let angle = angleForFraction(car.lapFraction)
-                    let dotPt = point(center: center, radius: radius, angle: angle)
-                    let driver = store.driver(for: car.driverNumber)
-                    let teamColor = driver.map { Color(pitWallRGB: $0.teamColorRGB) } ?? .white
-                    let dotSize = car.isFocusCar ? max(11, 15 * scale) : (car.inRejoinTraffic ? max(9, 12 * scale) : max(7, 9.5 * scale))
-
-                    Button {
-                        store.selectDriver(car.driverNumber)
-                    } label: {
-                        Circle()
-                            .fill(teamColor)
-                            .frame(width: dotSize, height: dotSize)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(
-                                        car.isFocusCar ? Color.white : (car.inRejoinTraffic ? PitWallPalette.drsAvailableAmber : Color.black.opacity(0.55)),
-                                        lineWidth: car.isFocusCar ? 2.0 : (car.inRejoinTraffic ? 1.6 : 0.8)
-                                    )
-                            )
-                            .shadow(color: car.isFocusCar ? teamColor.opacity(0.9) : .clear, radius: 5)
-                    }
-                    .buttonStyle(.plain)
-                    .position(dotPt)
-
-                    if !compact || car.isFocusCar || car.inRejoinTraffic {
-                        let labelOffset: CGFloat = car.isFocusCar ? (21 * scale) : (idx.isMultiple(of: 2) ? (19 * scale) : (-19 * scale))
-                        let labelPt = point(center: center, radius: radius + labelOffset, angle: angle)
-                        Text(driver?.acronym ?? "#\(car.driverNumber)")
-                            .font(.race(max(7.5, (car.isFocusCar ? 10 : 8) * scale)))
-                            .foregroundStyle(car.isFocusCar ? Color.white : (car.inRejoinTraffic ? PitWallPalette.drsAvailableAmber : Color.white.opacity(0.84)))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(
-                                Capsule()
-                                    .fill(car.isFocusCar ? teamColor.opacity(0.88) : Color.black.opacity(0.48))
-                            )
-                            .position(labelPt)
-                            .allowsHitTesting(false)
-                    }
-                }
+                .allowsHitTesting(false)
 
                 // Subtle top-left focus selector menu
                 HStack {

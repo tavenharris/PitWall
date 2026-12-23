@@ -601,19 +601,37 @@ struct TrackArcTable {
     }
 
     func fraction(for rawPoint: SIMD3<Float>) -> Double? {
-        guard !points.isEmpty, totalLength > 1e-4 else { return nil }
+        let count = points.count
+        guard count >= 2, totalLength > 1e-4 else { return nil }
         let p = SIMD2<Float>(rawPoint.x, rawPoint.y)
-        var bestIdx = 0
+
         var bestDistSq = Float.greatestFiniteMagnitude
-        for i in points.indices {
-            let d = points[i] - p
+        var bestArc = 0.0
+
+        // Project `p` continuously onto each closed-loop segment for jitter-free arc fraction.
+        for i in 0..<count {
+            let next = (i + 1) % count
+            let a = points[i]
+            let b = points[next]
+            let ab = b - a
+            let abLenSq = simd_length_squared(ab)
+            let t: Float
+            if abLenSq > 1e-6 {
+                t = min(max(simd_dot(p - a, ab) / abLenSq, 0.0), 1.0)
+            } else {
+                t = 0.0
+            }
+            let closest = a + ab * t
+            let d = p - closest
             let d2 = simd_length_squared(d)
             if d2 < bestDistSq {
                 bestDistSq = d2
-                bestIdx = i
+                let segStart = cumulative[i]
+                let segEnd = (next == 0) ? totalLength : cumulative[next]
+                bestArc = segStart + (segEnd - segStart) * Double(t)
             }
         }
-        return min(max(cumulative[bestIdx] / totalLength, 0.0), 0.999999)
+        return min(max(bestArc / totalLength, 0.0), 0.999999)
     }
 
     static func isZeroPlaceholder(_ point: SIMD3<Float>) -> Bool {

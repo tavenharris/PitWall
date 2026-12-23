@@ -56,6 +56,7 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private var timingRebuildAccumulator: TimeInterval = 0
     @ObservationIgnored private var driversByNumber: [Int: DriverInfo] = [:]
     @ObservationIgnored private var trackPositionInterpolator: TrackPositionInterpolator?
+    @ObservationIgnored private var trackArcTable: TrackArcTable?
     @ObservationIgnored private var fallbackLapsByDriver: [Int: [OpenF1Lap]] = [:]
     @ObservationIgnored private var fallbackMedianLapSeconds: TimeInterval = 90.0
 
@@ -177,16 +178,22 @@ public final class LiveTelemetryStore: TelemetryStore {
         RaceGraphBuilder.estimatedPitLoss(from: pitStops, circuitKey: circuit?.circuitKey ?? selectedSession?.circuitKey)
     }
 
-    public func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval) -> CircleOfDoomData {
-        RaceGraphBuilder.buildCircleOfDoom(
-            at: syncClock.effectiveTimestamp(),
+    public func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval, at timestamp: Date? = nil) -> CircleOfDoomData {
+        let queryTime = timestamp ?? syncClock.effectiveTimestamp()
+        return RaceGraphBuilder.buildCircleOfDoom(
+            at: queryTime,
             focusDriverNumber: focusDriverNumber ?? selectedDriverNumber,
             pitLossSeconds: pitLossSeconds,
             snapshot: timingSnapshot,
             drivers: drivers,
             laps: laps,
             circuit: circuit,
-            ringBuffer: ringBuffer
+            ringBuffer: ringBuffer,
+            cachedArcTable: trackArcTable,
+            cachedLapSeconds: fallbackMedianLapSeconds,
+            positionLookup: { [weak self] driverNum, t in
+                self?.interpolatedPosition(for: driverNum, at: t)
+            }
         )
     }
 
@@ -780,6 +787,7 @@ public final class LiveTelemetryStore: TelemetryStore {
 
     private func rebuildPositionFallbackIndex() {
         trackPositionInterpolator = circuit.map { TrackPositionInterpolator(points: $0.trackPoints) }
+        trackArcTable = circuit.map { TrackArcTable(points: $0.trackPoints) }
 
         var byDriver: [Int: [OpenF1Lap]] = [:]
         var validDurs: [TimeInterval] = []
