@@ -103,7 +103,7 @@ struct PitWallSpatialApp: App {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .windowStyle(.volumetric)
-        .defaultSize(width: 1.25, height: 0.72, depth: 1.25, in: .meters)
+        .defaultSize(width: 0.92, height: 0.65, depth: 0.92, in: .meters)
 
         // MARK: - Selected Driver Telemetry Inspector
         Window("Driver Telemetry", id: PitWallConstants.driverInspectorWindowID) {

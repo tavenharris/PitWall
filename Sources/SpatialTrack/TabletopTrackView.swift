@@ -1,3 +1,4 @@
+import Spatial
 import Foundation
 import PitWallShared
 import QuartzCore
@@ -30,7 +31,8 @@ final class TabletopSceneController {
     // Spatial manipulation state (mutated directly on tabletopRoot without triggering SwiftUI re-renders).
     var committedYaw: Float = 0.0
     var committedPitch: Float = 0.0
-    var committedScale: Float = 0.90
+    var committedScale: Float = 1.0
+    private var gestureScale: Float = 1.0
     var isDragging = false
     var isMagnifying = false
 
@@ -59,15 +61,15 @@ final class TabletopSceneController {
         let yawQuat = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
         let pitchQuat = simd_quatf(angle: clampedPitch, axis: SIMD3<Float>(1, 0, 0))
         tabletopRoot.orientation = pitchQuat * yawQuat
-        tabletopRoot.scale = SIMD3<Float>(repeating: clampedScale)
+        gestureScale = clampedScale
         alignTrackToVolume()
     }
 
     func updateVolumeBounds(_ bounds: BoundingBox) {
-        guard bounds.min.y.isFinite, bounds.max.y > bounds.min.y,
-              bounds.extents.z.isFinite, bounds.extents.z > 0,
-              bounds.min.y != volumeBounds?.min.y || bounds.max.y != volumeBounds?.max.y
-                || bounds.extents.z != volumeBounds?.extents.z else { return }
+        let size = bounds.extents
+        guard size.x > 0, size.y > 0, size.z > 0, simd_length_squared(size).isFinite,
+              bounds.min.y.isFinite,
+              size != volumeBounds?.extents || bounds.min.y != volumeBounds?.min.y else { return }
         volumeBounds = bounds
         alignTrackToVolume()
     }
@@ -76,21 +78,26 @@ final class TabletopSceneController {
     // the transformed track flush with that edge, including after tilt and zoom.
     private func alignTrackToVolume() {
         guard let volume = volumeBounds, let track = trackBounds else { return }
-        let matrix = tabletopRoot.transform.matrix
-        let vertical = SIMD3<Float>(matrix.columns.0.y, matrix.columns.1.y, matrix.columns.2.y)
-        let centerY = simd_dot(vertical, track.center)
-        let radius = simd_dot(abs(vertical), track.extents) * 0.5
-        // Center oversized tilted tracks so any clipping is shared between both edges.
-        let offset = min(volume.min.y + radius, volume.center.y) - centerY
-        tabletopRoot.position.y = offset
+        // Project the static circuit bounds onto the volume axes. Moving cars
+        // must never cause the board to resize or drift.
+        let rotation = simd_float3x3(tabletopRoot.orientation)
+        let axes = simd_float3x3(abs(rotation.columns.0), abs(rotation.columns.1), abs(rotation.columns.2))
+        let footprint = axes * track.extents
+        guard footprint.x > 0, footprint.y > 0, footprint.z > 0 else { return }
+        let available = volume.extents / footprint
+        let inset: Float = 0.012
+        let fit = min(available.x, available.y, available.z) * (1 - 2 * inset)
+        let scale = fit * gestureScale
+        guard scale.isFinite else { return }
 
-        // The system handle sits at the front (+Z). Keep a small clearance
-        // for billboards, and fall back to centering when zoomed beyond the volume.
-        let forward = SIMD3<Float>(matrix.columns.0.z, matrix.columns.1.z, matrix.columns.2.z)
-        let depthRadius = simd_dot(abs(forward), track.extents) * 0.5
-        // The reported Z origin can shift after attachment. Use half-depth from scene zero.
-        let travel = max(0, volume.extents.z * 0.5 - depthRadius - 0.035)
-        tabletopRoot.position.z = travel - simd_dot(forward, track.center)
+        // Scene X/Z are centered at zero even when the converted frame's Z
+        // origin shifts after attachment. Put unused depth behind the map.
+        let half = footprint * scale * 0.5
+        let front = volume.extents.z * (0.5 - inset)
+        let center = SIMD3<Float>(0, min(volume.min.y + half.y, volume.center.y),
+                                  max(0, front - half.z))
+        tabletopRoot.scale = SIMD3<Float>(repeating: scale)
+        tabletopRoot.position = center - (rotation * track.center) * scale
     }
 
     func bindSceneIfAvailable() {
@@ -139,7 +146,10 @@ final class TabletopSceneController {
         carsContainer.position = SIMD3<Float>(0, verticalCenterOffset, 0)
 
         // Measure only on circuit changes, never on per-frame car updates.
-        trackBounds = trackContainer.visualBounds(relativeTo: tabletopRoot)
+        var bounds = trackContainer.visualBounds(relativeTo: tabletopRoot)
+        // Reserve room for the selected driver tag above the highest turn.
+        bounds.max.y = max(bounds.max.y, verticalCenterOffset + built.normalizer.maxNormalizedElevation + 0.065)
+        trackBounds = bounds
         alignTrackToVolume()
         provider.normalizer = built.normalizer
         provider.resetClockAnchor()
@@ -247,13 +257,13 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
 
     public var body: some View {
         GeometryReader3D { geometry in
-            trackScene(in: geometry)
+            trackScene(in: geometry.frame(in: .local))
         }
     }
 
-    private func trackScene(in geometry: GeometryProxy3D) -> some View {
+    private func trackScene(in volumeFrame: Rect3D) -> some View {
         RealityView { content in
-            controller.updateVolumeBounds(content.convert(geometry.frame(in: .local), from: .local, to: .scene))
+            controller.updateVolumeBounds(content.convert(volumeFrame, from: .local, to: .scene))
             CarTelemetrySystem.registerIfNeeded()
             wireProvider(to: store)
 
@@ -287,7 +297,7 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
                 }
             }
         } update: { content in
-            controller.updateVolumeBounds(content.convert(geometry.frame(in: .local), from: .local, to: .scene))
+            controller.updateVolumeBounds(content.convert(volumeFrame, from: .local, to: .scene))
             wireProvider(to: store)
             controller.bindSceneIfAvailable()
             controller.rebuildTrackIfNeeded(store: store)
