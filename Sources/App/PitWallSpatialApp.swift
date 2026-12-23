@@ -124,6 +124,7 @@ struct PitWallSpatialApp: App {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .windowStyle(.plain)
+        .windowResizability(.contentMinSize)
         .defaultSize(width: 500, height: 640)
 
         // MARK: - Multi-Window Driver Onboards & Custom Streams (Followers)

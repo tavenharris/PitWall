@@ -39,15 +39,38 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
         return store.timingSnapshot.positions.first { $0.driverNumber == number }
     }
 
+    @State private var dashboardHeight: CGFloat = 0
+
     public var body: some View {
         Group {
             if let driver = store.selectedDriver {
-                driverInspectorContent(driver: driver)
+                GeometryReader { window in
+                    // Give the two gauges room to lay out before fitting the entire dashboard.
+                    let width = max(460, window.size.width)
+                    let widthScale = window.size.width / width
+                    let heightScale = window.size.height / max(1, dashboardHeight)
+                    let scale = min(widthScale, max(0.68, heightScale))
+
+                    // Keep very short windows and large accessibility text scrollable.
+                    ScrollView(.vertical) {
+                        driverInspectorContent(driver: driver)
+                            .frame(width: width)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                                dashboardHeight = $0
+                            }
+                            .scaleEffect(scale, anchor: .top)
+                            .frame(width: window.size.width,
+                                   height: dashboardHeight > 0 ? dashboardHeight * scale : nil,
+                                   alignment: .top)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                }
             } else {
                 emptySelectionView
             }
         }
-        .frame(minWidth: 410, idealWidth: 470, minHeight: 500, idealHeight: 680)
+        .frame(minWidth: 380, idealWidth: 470, minHeight: 540, idealHeight: 680)
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 
@@ -59,67 +82,61 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
         let sectors = store.timingSnapshot.sectorTimes[driver.driverNumber]
         let tire = store.timingSnapshot.tireCompound[driver.driverNumber]
 
-        return ScrollView(.vertical) {
-            VStack(spacing: 14) {
-                driverHeader(driver: driver, teamColor: teamColor)
+        return VStack(spacing: 10) {
+            driverHeader(driver: driver, teamColor: teamColor)
 
-                // Speed Arc Gauge + Gear / LED RPM Tile
-                HStack(spacing: 12) {
-                    SpeedArcGaugeView(speed: frame?.speed, teamColor: teamColor)
-                        .frame(maxWidth: .infinity)
-                        .padding(14)
-                        .background(cardBackground)
-                        .overlay(cardBorder)
-
-                    GearAndRPMTile(gear: frame?.gear, rpm: frame?.rpm)
-                        .frame(width: 158)
-                        .frame(maxHeight: .infinity)
-                        .padding(14)
-                        .background(cardBackground)
-                        .overlay(cardBorder)
-                }
-
-                // Throttle / Brake + DRS
-                VStack(spacing: 12) {
-                    HStack(spacing: 12) {
-                        PedalMeterView(
-                            title: "THROTTLE",
-                            percent: frame?.throttle,
-                            color: PitWallPalette.throttleGreen
-                        )
-                        PedalMeterView(
-                            title: "BRAKE",
-                            percent: frame?.brake,
-                            color: PitWallPalette.brakeRed
-                        )
-                    }
-
-                    DRSStatusCapsuleView(frame: frame)
-                }
-                .padding(14)
-                .background(cardBackground)
-                .overlay(cardBorder)
-
-                // Sectors S1 / S2 / S3
-                sectorCard(sectors: sectors)
-
-                // Tire & Pit Stops + Lap Times
-                tireAndLapCard(tire: tire, entry: timingEntry)
-
-                if frame == nil {
-                    HStack(spacing: 8) {
-                        Image(systemName: "waveform.path.ecg")
-                            .foregroundStyle(.secondary)
-                        Text("Waiting for telemetry frame at current timestamp…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+            // Speed Arc Gauge + Gear / LED RPM Tile
+            HStack(spacing: 12) {
+                SpeedArcGaugeView(speed: frame?.speed, teamColor: teamColor)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                }
+                    .padding(14)
+                    .background(cardBackground)
+                    .overlay(cardBorder)
+
+                GearAndRPMTile(gear: frame?.gear, rpm: frame?.rpm)
+                    .frame(width: 158)
+                    .frame(maxHeight: .infinity)
+                    .padding(14)
+                    .background(cardBackground)
+                    .overlay(cardBorder)
             }
-            .padding(18)
+
+            // Throttle and brake
+            HStack(spacing: 12) {
+                PedalMeterView(
+                    title: "THROTTLE",
+                    percent: frame?.throttle,
+                    color: PitWallPalette.throttleGreen
+                )
+                PedalMeterView(
+                    title: "BRAKE",
+                    percent: frame?.brake,
+                    color: PitWallPalette.brakeRed
+                )
+            }
+            .padding(14)
+            .background(cardBackground)
+            .overlay(cardBorder)
+
+            // Sectors S1 / S2 / S3
+            sectorCard(sectors: sectors)
+
+            // Tire & Pit Stops + Lap Times
+            tireAndLapCard(tire: tire, entry: timingEntry)
+
+            if frame == nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.path.ecg")
+                        .foregroundStyle(.secondary)
+                    Text("Waiting for telemetry frame at current timestamp…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
         }
+        .padding(14)
         .background(alignment: .top) {
             LinearGradient(
                 colors: [teamColor.opacity(0.28), teamColor.opacity(0.05), .clear],
@@ -166,6 +183,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                     }
 
                     Text(driver.fullName)
+                        .minimumScaleFactor(0.72)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary.opacity(0.92))
                         .lineLimit(1)
@@ -175,6 +193,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                             .fill(teamColor)
                             .frame(width: 7, height: 7)
                         Text(driver.teamName.isEmpty ? "Team" : driver.teamName)
+                            .minimumScaleFactor(0.72)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -742,88 +761,5 @@ private struct PedalMeterView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(percent != nil ? "\(clampedPercent) percent" : "Unavailable")
-    }
-}
-
-// MARK: - DRS Capsule
-
-@MainActor
-private struct DRSStatusCapsuleView: View {
-    let frame: TelemetryFrame?
-    @State private var isPulsing = false
-
-    private var stateLabel: String {
-        frame?.drsDisplayState ?? "OFF"
-    }
-
-    private var isOpen: Bool {
-        frame?.isDRSActive ?? false
-    }
-
-    private var isAvailable: Bool {
-        frame?.isDRSEligible ?? false
-    }
-
-    private var tint: Color {
-        if isOpen { return PitWallPalette.drsOpenGreen }
-        if isAvailable { return PitWallPalette.drsAvailableAmber }
-        return Color.white.opacity(0.35)
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: isOpen ? "wind" : (isAvailable ? "dot.radiowaves.left.and.right" : "minus.circle"))
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(isOpen || isAvailable ? tint : Color.secondary)
-
-            Text("DRS")
-                .font(.system(size: 11, weight: .black, design: .rounded))
-                .tracking(1.1)
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Text(stateLabel)
-                .font(.system(size: 12, weight: .black, design: .rounded))
-                .tracking(1.0)
-                .foregroundStyle(isOpen ? Color.black.opacity(0.88) : (isAvailable ? tint : Color.secondary))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(isOpen ? tint : (isAvailable ? tint.opacity(isPulsing ? 0.34 : 0.16) : Color.white.opacity(0.08)))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(tint.opacity(isOpen ? 1.0 : (isAvailable ? 0.78 : 0.25)), lineWidth: 1)
-                )
-                .shadow(color: isOpen ? tint.opacity(0.75) : (isAvailable ? tint.opacity(isPulsing ? 0.55 : 0.15) : .clear), radius: 8)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            Capsule()
-                .fill(isOpen ? tint.opacity(0.14) : Color.white.opacity(0.05))
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(isOpen ? tint.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.9)
-        )
-        .onAppear { updatePulse() }
-        .onChange(of: isAvailable) { _, _ in updatePulse() }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("DRS status \(stateLabel)")
-    }
-
-    private func updatePulse() {
-        if isAvailable {
-            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
-                isPulsing = true
-            }
-        } else {
-            withAnimation(.easeOut(duration: 0.2)) {
-                isPulsing = false
-            }
-        }
     }
 }
