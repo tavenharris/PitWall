@@ -314,7 +314,10 @@ public actor MultiViewerCircuitClient {
         }
 
         let rawSectors = (root["marshalSectors"] as? [[String: Any]]) ?? []
-        let marshalSectors = buildMarshalSectors(from: rawSectors, trackPoints: trackPoints)
+        let arc = closedLoopArcLengths(for: trackPoints)
+        let marshalSectors = buildMarshalSectors(from: rawSectors, trackPoints: trackPoints, arc: arc)
+        // The sampled racing line uses decimeters and can differ from official lap length.
+        let kilometers = arc.total / 10_000
 
         return CircuitLayout(
             circuitKey: circuitKey,
@@ -324,6 +327,7 @@ public actor MultiViewerCircuitClient {
             location: location,
             rotation: rotation,
             trackPoints: trackPoints,
+            estimatedLapKilometers: kilometers.isFinite && kilometers > 0 ? kilometers : nil,
             corners: corners,
             marshalSectors: marshalSectors
         )
@@ -378,12 +382,13 @@ public actor MultiViewerCircuitClient {
 
     private static func buildMarshalSectors(
         from rawSectors: [[String: Any]],
-        trackPoints: [SIMD3<Float>]
+        trackPoints: [SIMD3<Float>],
+        arc: (cumulative: [Double], total: Double)
     ) -> [MarshalSector] {
         guard !rawSectors.isEmpty, !trackPoints.isEmpty else { return [] }
 
         let n = trackPoints.count
-        let (cumulativeDistances, totalLength) = closedLoopArcLengths(for: trackPoints)
+        let (cumulativeDistances, totalLength) = arc
 
         struct IntermediateSector {
             let number: Int
@@ -490,7 +495,7 @@ public actor MultiViewerCircuitClient {
         return bestIndex
     }
 
-    private static func closedLoopArcLengths(for points: [SIMD3<Float>]) -> ([Double], Double) {
+    private static func closedLoopArcLengths(for points: [SIMD3<Float>]) -> (cumulative: [Double], total: Double) {
         guard !points.isEmpty else { return ([], 0) }
         var cumulative = Array(repeating: 0.0, count: points.count)
         var total = 0.0

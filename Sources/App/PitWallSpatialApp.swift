@@ -121,6 +121,7 @@ struct PitWallSpatialApp: App {
         WindowGroup("Race Graph", id: PitWallConstants.graphsWindowID, for: RaceGraphKind.self) { $kind in
             if let kind {
                 RaceGraphWindowView(store: store, kind: kind)
+                    .environment(\.telemetryUnits, settings.telemetryUnits)
                     .background(
                         GraphWindowGeometry(
                             defaultSize: RaceGraphWindowView<LiveTelemetryStore>.defaultSize(for: kind),
@@ -365,7 +366,12 @@ private struct RaceHubSceneContainer: View {
         let resolvedURL: URL
         let isDirect: Bool
 
-        if !session.isDemo, let saved = syncCoordinator.savedVideoURL(for: session.sessionKey) {
+        let saved = syncCoordinator.savedVideoURL(for: session)
+        if saved == nil, syncCoordinator.savedVideoURL(for: session.sessionKey) != nil {
+            appLogger.notice("Discarding mismatched F1 TV bookmark for session \(session.sessionKey)")
+            syncCoordinator.clearSavedVideoURL(for: session.sessionKey)
+        }
+        if !session.isDemo, let saved {
             resolvedURL = saved
             isDirect = PlaybackSyncCoordinator.isDirectF1TVDetailURL(saved)
             appLogger.notice("Using bookmarked F1 TV URL for session \(session.sessionKey): \(saved.absoluteString, privacy: .public)")
@@ -441,6 +447,7 @@ private struct TimingTowerContainer: View {
                     openWindow.openFeed(.driverOnboard(driver: driver, url: raceURL))
                 }
             )
+            .environment(\.telemetryUnits, settings.telemetryUnits)
 
             RaceControlBannerView(
                 messages: store.timingSnapshot.activeMessages,
@@ -564,6 +571,7 @@ private struct DriverInspectorSceneContainer: View {
             let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
             openWindow.openFeed(.driverOnboard(driver: driver, url: raceURL))
         }
+        .environment(\.telemetryUnits, settings.telemetryUnits)
     }
 }
 

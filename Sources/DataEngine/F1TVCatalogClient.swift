@@ -589,139 +589,27 @@ public actor F1TVCatalogClient {
     }
 
     public static func bestMeetingLink(in meetings: [CatalogPageLink], for summary: SessionSummary) -> CatalogPageLink? {
-        let keywords = meetingKeywords(for: summary)
-        guard !keywords.isEmpty else { return nil }
-
-        var best: (CatalogPageLink, Int)?
-        for meeting in meetings {
-            let haystack = normalizeASCII(meeting.title + " " + meeting.href)
-            var score = 0
-            for kw in keywords {
-                if haystack.contains(kw) {
-                    score += 3
-                }
-            }
-            if haystack.contains("\(summary.year)") {
-                score += 1
-            }
-            guard score >= 3 else { continue }
-            if best == nil || score > best!.1 {
-                best = (meeting, score)
-            }
+        let identity = ReplayIdentity(summary)
+        return meetings.first { meeting in
+            let text = meeting.title + " " + meeting.href
+            if let year = extractYear(from: text), year != summary.year { return false }
+            return identity.matchesVenue(text)
         }
-        return best?.0
     }
 
     public static func bestDetailMatch(in details: [CatalogPageLink], for summary: SessionSummary) -> CatalogMatch? {
-        let targetName = summary.sessionName.lowercased()
-        let targetType = summary.sessionType.lowercased()
-        let isSprintQuali = targetName.contains("sprint") && targetName.contains("qual")
-        let isSprint = targetName.contains("sprint") && !isSprintQuali
-        let isQuali = (targetType.contains("qual") || targetName.contains("qual")) && !isSprintQuali
-        let isPractice1 = targetName.contains("practice 1")
-        let isPractice2 = targetName.contains("practice 2")
-        let isPractice3 = targetName.contains("practice 3")
-        let isMainRace = !isSprintQuali && !isSprint && !isQuali && !isPractice1 && !isPractice2 && !isPractice3
-
-        let yearStr = "\(summary.year)"
-        var best: CatalogMatch?
-
+        let identity = ReplayIdentity(summary)
         for item in details {
-            let lower = normalizeASCII(item.title)
-            // Exclude support series (F2, F3, Porsche Supercup, F1 Academy).
-            if lower.contains(" f2") || lower.contains("f2 ") || lower.contains("f2:")
-                || lower.contains(" f3") || lower.contains("f3 ") || lower.contains("f3:")
-                || lower.contains("psc") || lower.contains("supercup") || lower.contains("academy") {
-                continue
-            }
-
-            var score = 0
-            if lower.contains(yearStr) {
-                score += 6
-            } else {
-                // Meeting pages also show past years' replays at the bottom; penalize wrong year heavily!
-                score -= 8
-            }
-
-            if isSprintQuali {
-                if lower.contains("sprint qualifying") || lower.contains("sprint shootout") { score += 10 } else { score -= 6 }
-            } else if isSprint {
-                if lower.contains("sprint") && !lower.contains("qualifying") && !lower.contains("shootout") { score += 10 } else { score -= 6 }
-            } else if isQuali {
-                if lower.contains("qualifying") && !lower.contains("sprint") { score += 10 } else { score -= 6 }
-            } else if isPractice1 {
-                if lower.contains("practice 1") { score += 10 } else { score -= 6 }
-            } else if isPractice2 {
-                if lower.contains("practice 2") { score += 10 } else { score -= 6 }
-            } else if isPractice3 {
-                if lower.contains("practice 3") { score += 10 } else { score -= 6 }
-            } else if isMainRace {
-                if lower.contains("grand prix") && !lower.contains("qualifying") && !lower.contains("sprint") && !lower.contains("practice") {
-                    score += 10
-                } else {
-                    score -= 6
-                }
-            }
-
-            guard score >= 10, let url = makeAbsoluteDetailURL(from: item.href), let contentId = extractContentID(from: item.href) else {
-                continue
-            }
-            let match = CatalogMatch(contentId: contentId, title: item.title, url: url, score: score)
-            if best == nil || match.score > best!.score {
-                best = match
-            }
+            guard identity.matchesReplay(item.title),
+                  let url = makeAbsoluteDetailURL(from: item.href),
+                  identity.matchesReplayURL(url),
+                  let contentId = extractContentID(from: item.href) else { continue }
+            return CatalogMatch(contentId: contentId, title: item.title, url: url, score: 16)
         }
-        return best
+        return nil
     }
 
     // MARK: - Helpers
-
-    private static func meetingKeywords(for summary: SessionSummary) -> [String] {
-        let country = normalizeASCII(summary.countryName)
-        let location = normalizeASCII(summary.location)
-        let circuit = normalizeASCII(summary.circuitShortName)
-
-        let aliases: [String: [String]] = [
-            "australia": ["australian", "australia", "melbourne"],
-            "china": ["chinese", "china", "shanghai"],
-            "japan": ["japanese", "japan", "suzuka"],
-            "bahrain": ["bahrain", "sakhir"],
-            "saudi arabia": ["saudi", "jeddah"],
-            "united states": location.contains("miami") ? ["miami"] : (location.contains("vegas") ? ["las vegas", "vegas"] : ["united states", "austin"]),
-            "italy": (location.contains("imola") || circuit.contains("imola")) ? ["emilia-romagna", "emilia romagna", "made in italy", "imola"] : ["italiano", "italia", "italian", "monza"],
-            "monaco": ["monaco"],
-            "spain": ["espana", "spanish", "spain", "barcelona", "madrid"],
-            "canada": ["canada", "canadian", "montreal"],
-            "austria": ["austrian", "austria", "spielberg"],
-            "united kingdom": ["british", "great britain", "silverstone"],
-            "great britain": ["british", "great britain", "silverstone"],
-            "belgium": ["belgian", "belgium", "spa"],
-            "hungary": ["hungarian", "hungary", "budapest"],
-            "netherlands": ["dutch", "netherlands", "zandvoort"],
-            "azerbaijan": ["azerbaijan", "baku"],
-            "singapore": ["singapore"],
-            "mexico": ["mexico", "ciudad de mexico"],
-            "brazil": ["sao paulo", "brazil"],
-            "qatar": ["qatar", "lusail"],
-            "united arab emirates": ["abu dhabi", "yas"]
-        ]
-
-        if let mapped = aliases[country] {
-            return mapped
-        }
-
-        var result: [String] = []
-        if !country.isEmpty { result.append(country) }
-        if !location.isEmpty && location != country { result.append(location) }
-        if !circuit.isEmpty && circuit != location { result.append(circuit) }
-        return result
-    }
-
-    private static func normalizeASCII(_ string: String) -> String {
-        string
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased()
-    }
 
     private static func extractYear(from text: String) -> Int? {
         let digits = text.split(whereSeparator: { !$0.isNumber })

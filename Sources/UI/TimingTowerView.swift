@@ -179,9 +179,14 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
         return "Pit Wall Timing"
     }
 
+    @Environment(\.telemetryUnits) private var units
+
     private var sessionSubtitle: String? {
         guard let session = store.selectedSession else { return nil }
-        return "\(session.year) \(session.countryName) · \(session.sessionName)"
+        let title = "\(session.year) \(session.countryName) · \(session.sessionName)"
+        guard let km = store.circuit?.estimatedLapKilometers else { return title }
+        let length = units.distance(kilometers: km).formatted(.number.precision(.fractionLength(1)))
+        return "\(title) · ≈\(length) \(units.distanceSymbol) per lap"
     }
 
     private var sessionModeBadge: some View {

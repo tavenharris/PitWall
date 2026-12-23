@@ -515,12 +515,13 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
 private struct SpeedArcGaugeView: View {
     let speed: Int?
     let teamColor: Color
-    private static let maxSpeed: Double = 360.0
+    @Environment(\.telemetryUnits) private var units
+    private static let maxSpeed = 360
     private static let arcFraction: CGFloat = 0.72
 
     private var fraction: CGFloat {
         guard let speed else { return 0 }
-        return CGFloat(min(max(Double(speed) / Self.maxSpeed, 0), 1))
+        return CGFloat(min(max(Double(speed) / Double(Self.maxSpeed), 0), 1))
     }
 
     var body: some View {
@@ -559,11 +560,11 @@ private struct SpeedArcGaugeView: View {
 
                 // Center readout
                 VStack(spacing: 0) {
-                    Text(speed.map(String.init) ?? "—")
+                    Text(speed.map { String(units.roundedSpeed(kmh: $0)) } ?? "—")
                         .font(.race(40))
                         .monospacedDigit()
                         .contentTransition(.numericText())
-                    Text("KM/H")
+                    Text(units.speedSymbol.uppercased())
                         .font(.race(11))
                         .tracking(1.2)
                         .foregroundStyle(.secondary)
@@ -575,9 +576,9 @@ private struct SpeedArcGaugeView: View {
             HStack {
                 Text("0")
                 Spacer()
-                Text("180")
+                Text(String(units.roundedSpeed(kmh: Self.maxSpeed / 2)))
                 Spacer()
-                Text("360")
+                Text(String(units.roundedSpeed(kmh: Self.maxSpeed)))
             }
             .font(.race(10))
             .monospacedDigit()
@@ -586,7 +587,7 @@ private struct SpeedArcGaugeView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Speed")
-        .accessibilityValue(speed.map { "\($0) kilometers per hour" } ?? "Unavailable")
+        .accessibilityValue(speed.map { "\(units.roundedSpeed(kmh: $0)) \(units.speedDescription)" } ?? "Unavailable")
     }
 }
 

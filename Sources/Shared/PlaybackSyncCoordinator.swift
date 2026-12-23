@@ -183,6 +183,12 @@ public final class PlaybackSyncCoordinator {
         return url
     }
 
+    public func savedVideoURL(for session: SessionSummary) -> URL? {
+        guard let url = savedVideoURL(for: session.sessionKey),
+              ReplayIdentity(session).matchesReplayURL(url) else { return nil }
+        return url
+    }
+
     public func rememberVideoURL(_ url: URL, for sessionKey: Int) {
         bookmarkedURLsBySessionKey["\(sessionKey)"] = url.absoluteString
         defaults.set(bookmarkedURLsBySessionKey, forKey: StorageKeys.raceVideoBookmarks)
@@ -266,7 +272,7 @@ public final class PlaybackSyncCoordinator {
 
     /// Returns the URL that newly opened Driver Onboard windows should start on.
     public func onboardLaunchURL(fallback: URL) -> URL {
-        if let session = activeSession, let saved = savedVideoURL(for: session.sessionKey) {
+        if let session = activeSession, let saved = savedVideoURL(for: session) {
             return saved
         }
         if activeRaceURLIsDirect {
@@ -293,14 +299,16 @@ public final class PlaybackSyncCoordinator {
     ) {
         let now = Date()
 
-        // Auto-bookmark when the user navigates inside F1 TV's SPA to a specific race replay page.
-        // Skip demo session so browsing another race during offline demo playback never overrides Spa.
-        if let currentURL,
-           Self.isDirectF1TVDetailURL(currentURL),
-           let active = activeSession,
-           !active.isDemo,
-           savedVideoURL(for: active.sessionKey) != currentURL {
-            rememberVideoURL(currentURL, for: active.sessionKey)
+        // The previous player can report one last tick after a race switch.
+        // Only an archive launch may discover a new detail URL from the player.
+        if let currentURL, Self.isDirectF1TVDetailURL(currentURL),
+           let active = activeSession, !active.isDemo {
+            if activeRaceURLIsDirect {
+                guard currentURL.pathComponents.prefix(3) == activeRaceVideoURL.pathComponents.prefix(3) else { return }
+            } else {
+                guard hasActiveVideo, ReplayIdentity(active).matchesReplayURL(currentURL) else { return }
+                rememberVideoURL(currentURL, for: active.sessionKey)
+            }
         }
 
         guard hasActiveVideo else {

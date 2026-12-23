@@ -90,6 +90,7 @@ public enum TimingSnapshotBuilder: Sendable {
         circuit: CircuitLayout?,
         ringBuffer: TelemetryRingBuffer,
         positionHistory: [OpenF1Position] = [],
+        replayIntervals: ReplayIntervals? = nil,
         retirementTimes: [Int: Date] = [:],
         totalLapsOverride: Int? = nil,
         maxMessages: Int = 20
@@ -323,6 +324,17 @@ public enum TimingSnapshotBuilder: Sendable {
                 gapText = "LEADER"
                 intervalText = "—"
                 intervalSeconds = nil
+            } else if let replayIntervals {
+                let sample = replayIntervals.latest(for: record.driverNumber, at: timestamp)
+                // Don't carry a gap across a change of leader or an interval across a pass.
+                let driverChange = latest[record.driverNumber]?.date ?? .distantPast
+                let leaderChange = latest[sortedRecords[0].driverNumber]?.date ?? .distantPast
+                let aheadChange = latest[sortedRecords[index - 1].driverNumber]?.date ?? .distantPast
+                let gap = sample.flatMap { $0.date >= max(driverChange, leaderChange) ? $0.gapToLeader : nil }
+                let interval = sample.flatMap { $0.date >= max(driverChange, aheadChange) ? $0.interval : nil }
+                gapText = gap?.display ?? "—"
+                intervalText = interval?.display ?? "—"
+                intervalSeconds = interval?.seconds
             } else if !record.hasLapOrTrackData {
                 gapText = "—"
                 intervalText = "—"

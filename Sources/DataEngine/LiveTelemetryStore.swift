@@ -40,6 +40,8 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private let ringBuffer: TelemetryRingBuffer
 
     @ObservationIgnored private var retirementTimes: [Int: Date] = [:]
+    @ObservationIgnored private var intervalTask: Task<Void, Never>?
+    @ObservationIgnored private var replayIntervals: ReplayIntervals?
     @ObservationIgnored private var positionHistory: [OpenF1Position] = []
     @ObservationIgnored private var laps: [OpenF1Lap] = []
     @ObservationIgnored private var stints: [OpenF1Stint] = []
@@ -112,6 +114,8 @@ public final class LiveTelemetryStore: TelemetryStore {
         }
 
         retirementTimes = [:]
+        intervalTask?.cancel()
+        replayIntervals = nil
         positionHistory = []
         laps = sample.laps
         stints = sample.stints
@@ -390,6 +394,7 @@ public final class LiveTelemetryStore: TelemetryStore {
 
     public func loadSession(_ session: SessionSummary) async {
         stopLiveMode()
+        intervalTask?.cancel()
         windowFetchTask?.cancel()
         windowFetchTask = nil
         pendingWindow = nil
@@ -447,7 +452,8 @@ public final class LiveTelemetryStore: TelemetryStore {
             let fetchedStints = try await openF1Client.fetchStints(sessionKey: session.sessionKey)
             let fetchedPits = try await openF1Client.fetchPitStops(sessionKey: session.sessionKey)
             var results: [OpenF1Result] = []
-            if session.sessionType.lowercased() == "race" || session.sessionName.lowercased() == "sprint" {
+            let isRace = session.sessionType.lowercased() == "race" || session.sessionName.lowercased() == "sprint"
+            if isRace {
                 do {
                     results = try await openF1Client.fetchResults(sessionKey: session.sessionKey)
                 } catch {
@@ -518,6 +524,22 @@ public final class LiveTelemetryStore: TelemetryStore {
             circuit = loadedCircuit
             setDrivers(fetchedDrivers.map { $0.toDriverInfo() })
             positionHistory = fetchedPositions
+            // Race replays show a dash while waiting for recorded times, never a distance estimate.
+            replayIntervals = isRace ? ReplayIntervals([]) : nil
+            if isRace {
+                intervalTask = Task { [weak self, openF1Client] in
+                    do {
+                        let history = try await openF1Client.fetchIntervals(sessionKey: session.sessionKey)
+                        guard let self, !Task.isCancelled, self.sessionGeneration == activeGeneration else { return }
+                        self.replayIntervals = history
+                        self.rebuildTimingSnapshot(at: self.syncClock.effectiveTimestamp())
+                        dataEngineLogger.notice("Loaded recorded intervals for \(session.sessionKey, privacy: .public)")
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        dataEngineLogger.warning("Race intervals unavailable: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+            }
             laps = fetchedLaps
             stints = fetchedStints
             pitStops = fetchedPits
@@ -665,6 +687,8 @@ public final class LiveTelemetryStore: TelemetryStore {
         await openF1Client.setAPIToken(apiToken)
 
         retirementTimes = [:]
+        intervalTask?.cancel()
+        replayIntervals = nil
         positionHistory = []
         syncClock.playbackMode = .live
         syncClock.delayOffsetSeconds = SyncClockState.defaultLiveDelaySeconds
@@ -746,6 +770,7 @@ public final class LiveTelemetryStore: TelemetryStore {
             circuit: circuit,
             ringBuffer: ringBuffer,
             positionHistory: positionHistory,
+            replayIntervals: replayIntervals,
             retirementTimes: retirementTimes
         )
     }

@@ -111,6 +111,7 @@ public struct CircuitLayout: Codable, Hashable, Sendable, Identifiable {
     public let rotation: Float
     /// Ordered centerline points in raw circuit coordinates (x, y horizontal, z elevation).
     public let trackPoints: [SIMD3<Float>]
+    public let estimatedLapKilometers: Double?
     public let corners: [CircuitCorner]
     public let marshalSectors: [MarshalSector]
 
@@ -122,6 +123,7 @@ public struct CircuitLayout: Codable, Hashable, Sendable, Identifiable {
         location: String = "",
         rotation: Float = 0,
         trackPoints: [SIMD3<Float>],
+        estimatedLapKilometers: Double? = nil,
         corners: [CircuitCorner] = [],
         marshalSectors: [MarshalSector] = []
     ) {
@@ -132,6 +134,7 @@ public struct CircuitLayout: Codable, Hashable, Sendable, Identifiable {
         self.location = location
         self.rotation = rotation
         self.trackPoints = trackPoints
+        self.estimatedLapKilometers = estimatedLapKilometers
         self.corners = corners
         self.marshalSectors = marshalSectors
     }

@@ -1016,6 +1016,7 @@ private enum TyreStrategySubMode: String, CaseIterable, Identifiable {
 
 @MainActor
 private struct TelemetryTracePanel<Store: TelemetryStore>: View {
+    @Environment(\.telemetryUnits) private var units
     let store: Store
     let focusDriverNumber: Int?
     let compareDriverNumber: Int?
@@ -1033,7 +1034,7 @@ private struct TelemetryTracePanel<Store: TelemetryStore>: View {
         let compareColor = compareDriver.map { Color(pitWallRGB: $0.teamColorRGB) } ?? Color.white.opacity(0.65)
         let speedDelta: Int? = {
             guard let p = primarySamples.last, let c = compareSamples.last else { return nil }
-            return p.speed - c.speed
+            return units.roundedSpeed(kmh: p.speed - c.speed)
         }()
 
         VStack(alignment: .leading, spacing: 6) {
@@ -1087,21 +1088,22 @@ private struct TelemetryTracePanel<Store: TelemetryStore>: View {
                 VStack(spacing: 6) {
                     Chart {
                         ForEach(compareSamples) { s in
-                            LineMark(x: .value("T", s.offsetSeconds), y: .value("Speed", s.speed), series: .value("D", "C"))
+                            LineMark(x: .value("T", s.offsetSeconds), y: .value("Speed (\(units.speedSymbol))", units.speed(kmh: s.speed)), series: .value("D", "C"))
                                 .foregroundStyle(compareColor.opacity(0.75))
                                 .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
                         }
                         ForEach(primarySamples) { s in
-                            LineMark(x: .value("T", s.offsetSeconds), y: .value("Speed", s.speed), series: .value("D", "P"))
+                            LineMark(x: .value("T", s.offsetSeconds), y: .value("Speed (\(units.speedSymbol))", units.speed(kmh: s.speed)), series: .value("D", "P"))
                                 .foregroundStyle(primaryColor)
                                 .lineStyle(StrokeStyle(lineWidth: 2.2))
                         }
                     }
                     .chartXScale(domain: -windowSeconds...0.0)
-                    .chartYScale(domain: 0...360)
+                    .chartYScale(domain: 0...units.speed(kmh: 360))
+                    .chartYAxisLabel(units.speedSymbol, position: .leading)
                     .chartXAxis(.hidden)
                     .chartYAxis {
-                        AxisMarks(position: .leading, values: [0, 150, 300]) { _ in
+                        AxisMarks(position: .leading, values: units == .metric ? [0.0, 150, 300] : [0.0, 100, 200]) { _ in
                             AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4)).foregroundStyle(.white.opacity(0.10))
                             AxisValueLabel().foregroundStyle(.secondary)
                         }

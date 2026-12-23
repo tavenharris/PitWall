@@ -3,6 +3,10 @@ import Observation
 import PitWallShared
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var telemetryUnits: TelemetryUnits = .metric
+}
+
 extension Font {
     enum RaceFace: String {
         case display = "ChakraPetch-BoldItalic"
@@ -342,10 +346,15 @@ public struct TireCompoundBadge: View {
 @Observable
 public final class AppSettingsStore {
     public enum Keys {
+        public static let telemetryUnits = "com.pitwallspatial.settings.telemetryUnits"
         public static let openF1APIToken = "com.pitwallspatial.settings.openF1APIToken"
         public static let openF1WebSocketURL = "com.pitwallspatial.settings.openF1WebSocketURL"
         public static let preferredDelayOffset = "com.pitwallspatial.settings.preferredDelayOffset"
         public static let f1TVBaseURL = "com.pitwallspatial.settings.f1TVBaseURL"
+    }
+
+    public var telemetryUnits: TelemetryUnits {
+        didSet { defaults.set(telemetryUnits.rawValue, forKey: Keys.telemetryUnits) }
     }
 
     public var openF1APIToken: String {
@@ -380,6 +389,7 @@ public final class AppSettingsStore {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.telemetryUnits = TelemetryUnits(rawValue: defaults.string(forKey: Keys.telemetryUnits) ?? "") ?? .metric
         self.openF1APIToken = defaults.string(forKey: Keys.openF1APIToken) ?? ""
         self.openF1WebSocketURL = defaults.string(forKey: Keys.openF1WebSocketURL) ?? ""
         if defaults.object(forKey: Keys.preferredDelayOffset) != nil {
@@ -428,6 +438,7 @@ public final class AppSettingsStore {
     }
 
     public func resetToDefaults() {
+        telemetryUnits = .metric
         openF1APIToken = ""
         openF1WebSocketURL = ""
         preferredDelayOffset = SyncClockState.defaultLiveDelaySeconds

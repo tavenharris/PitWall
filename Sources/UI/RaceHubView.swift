@@ -306,7 +306,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     private func activeRaceControlCard(_ session: SessionSummary) -> some View {
         let isMasterActive = syncCoordinator.hasMasterSignal
         let masterTime = PitWallUIFormatter.formatElapsed(syncCoordinator.masterElapsedSeconds)
-        let hasSavedLink = syncCoordinator.savedVideoURL(for: session.sessionKey) != nil
+        let hasSavedLink = syncCoordinator.savedVideoURL(for: session) != nil
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
@@ -479,7 +479,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     private func raceCard(_ session: SessionSummary) -> some View {
         let isActive = (syncCoordinator.activeSession?.sessionKey ?? store.selectedSession?.sessionKey) == session.sessionKey
         let isLaunching = launchingSessionKey == session.sessionKey
-        let hasSavedURL = syncCoordinator.savedVideoURL(for: session.sessionKey) != nil
+        let hasSavedURL = syncCoordinator.savedVideoURL(for: session) != nil
 
         return Button {
             guard launchingSessionKey == nil else { return }

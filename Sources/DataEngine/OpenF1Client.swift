@@ -90,6 +90,11 @@ public actor OpenF1Client {
         try await get(path: "session_result", parameters: [("session_key", "=", String(sessionKey))])
     }
 
+    func fetchIntervals(sessionKey: Int) async throws -> ReplayIntervals {
+        let rows: [OpenF1Interval] = try await get(path: "intervals", parameters: [("session_key", "=", String(sessionKey))])
+        return ReplayIntervals(rows)
+    }
+
     public func fetchPositions(sessionKey: Int) async throws -> [OpenF1Position] {
         try await get(path: "position", parameters: [("session_key", "=", String(sessionKey))])
     }

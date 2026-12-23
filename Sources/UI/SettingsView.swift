@@ -41,6 +41,16 @@ public struct SettingsView<Store: TelemetryStore>: View {
     public var body: some View {
         NavigationStack {
             Form {
+                Section("Units") {
+                    Picker("Measurement system", selection: $settings.telemetryUnits) {
+                        Text("Metric").tag(TelemetryUnits.metric)
+                        Text("Imperial").tag(TelemetryUnits.imperial)
+                    }
+                    .pickerStyle(.segmented)
+                    LabeledContent("Speed", value: settings.telemetryUnits.speedSymbol)
+                    LabeledContent("Distance", value: settings.telemetryUnits.distanceSymbol)
+                }
+
                 openF1Section
                 videoSection
                 syncDelaySection
