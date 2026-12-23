@@ -29,6 +29,7 @@ public struct SpatialVideoPlayerView: View {
     @State private var resolvedSourcePageURL: URL?
     @State private var resolvingReplay: Bool
     @State private var dashURL: URL?
+    @State private var onboardWidth: CGFloat = 0
     @State private var scrubTime: TimeInterval?
     @State private var replayStart = 0.0
     @State private var replayPlaying = true
@@ -199,9 +200,13 @@ public struct SpatialVideoPlayerView: View {
         }
         .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 24))
         .hoverEffectGroup(HoverEffectGroup(playbackHover))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            config.isOnboard ? proxy.size.width : 0
+        } action: { width in
+            onboardWidth = width
+        }
         .ornament(attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
-            playbackButtons
-                .padding(.top, 12)
+            sizedPlaybackButtons
                 .contentShape(.hoverEffect, Rectangle())
                 .hoverEffect(in: HoverEffectGroup(playbackHover), isEnabled: !voiceOverEnabled) { effect, active, _ in
                     effect.animation(.easeInOut(duration: 0.18).delay(active ? 0 : 0.55)) {
@@ -555,6 +560,18 @@ public struct SpatialVideoPlayerView: View {
         scrubTime = nil
         if !isMasterFeed { manuallyOffset = true }
         dashBackend.seek(to: min(duration, max(0, target)))
+    }
+
+    @ViewBuilder
+    private var sizedPlaybackButtons: some View {
+        if config.isOnboard {
+            playbackButtons
+                .padding(.top, 12)
+                .modifier(OnboardControlSizing(videoWidth: onboardWidth))
+        } else {
+            playbackButtons
+                .padding(.top, 12)
+        }
     }
 
     private var playbackButtons: some View {
@@ -1194,5 +1211,22 @@ private struct TestPatternPlaceholderView: View {
             }
             .padding(24)
         }
+    }
+}
+
+/// The ornament has its own layout, independent of the video window.
+private struct OnboardControlSizing: ViewModifier {
+    let videoWidth: CGFloat
+    @State private var naturalSize: CGSize = .zero
+
+    func body(content: Content) -> some View {
+        let measured = naturalSize.width > 0 && videoWidth > 0
+        let scale = measured ? min(1, videoWidth / max(560, naturalSize.width + 16)) : 1
+        content
+            .fixedSize()
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { naturalSize = $0 }
+            .scaleEffect(scale)
+            .frame(width: measured ? naturalSize.width * scale : nil,
+                   height: measured ? naturalSize.height * scale : nil)
     }
 }

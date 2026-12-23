@@ -356,7 +356,7 @@ public enum TrackMeshBuilder {
 
     private static var cornerTextureCache: [String: TextureResource] = [:]
     private static var checkeredTextureCache: TextureResource?
-    private static var plinthTextureCache: TextureResource?
+    private static var plinthTextureCache: (size: CGSize, texture: TextureResource)?
 
     // MARK: - Public Builder Entry Point
 
@@ -391,7 +391,7 @@ public enum TrackMeshBuilder {
         )
 
         // 1. Subtle translucent plinth base grid + elevation support pins.
-        let plinthEntity = buildPlinth(normalizer: resolvedNormalizer)
+        let plinthEntity = buildPlinth(samples: samples)
         root.addChild(plinthEntity)
 
         let pinsEntity = buildElevationPins(samples: samples, normalizer: resolvedNormalizer)
@@ -1143,14 +1143,21 @@ public enum TrackMeshBuilder {
 
     // MARK: - Subtle Tabletop Plinth & Elevation Pins
 
-    private static func buildPlinth(normalizer: TrackCoordinateNormalizer) -> Entity {
+    private static func buildPlinth(samples: [TrackSplineSample]) -> Entity {
         let plinthGroup = Entity()
         plinthGroup.name = plinthName
 
-        let size = normalizer.boundingBoxSize * 0.98
-        let topPlane = MeshResource.generatePlane(width: size, depth: size)
+        // Leave a narrow rim outside the raised curbs on each axis.
+        var halfSize = SIMD2<Float>.zero
+        for sample in samples {
+            halfSize = simd_max(halfSize, abs(SIMD2<Float>(sample.position.x, sample.position.z)))
+        }
+        let rim = bevelOuterWidth + 0.022
+        let width = 2 * (halfSize.x + rim)
+        let depth = 2 * (halfSize.y + rim)
+        let topPlane = MeshResource.generatePlane(width: width, depth: depth)
         var gridMat = UnlitMaterial()
-        if let tex = makePlinthTexture() {
+        if let tex = makePlinthTexture(width: width, depth: depth) {
             gridMat.color = .init(tint: .white, texture: .init(tex))
         } else {
             gridMat.color = .init(tint: UIColor(white: 0.14, alpha: 0.35))
@@ -1163,7 +1170,7 @@ public enum TrackMeshBuilder {
         plinthGroup.addChild(gridEntity)
 
         // Subtle beveled solid underside tray so the plinth feels architectural from low angles.
-        let trayMesh = MeshResource.generateBox(width: size * 0.97, height: 0.0032, depth: size * 0.97, cornerRadius: 0.085)
+        let trayMesh = MeshResource.generateBox(width: width - 0.03, height: 0.0032, depth: depth - 0.03, cornerRadius: 0.035)
         var trayMat = PhysicallyBasedMaterial()
         trayMat.baseColor = .init(tint: UIColor(red: 0.04, green: 0.05, blue: 0.075, alpha: 1.0))
         trayMat.metallic = .init(floatLiteral: 0.65)
@@ -1212,20 +1219,19 @@ public enum TrackMeshBuilder {
         return group
     }
 
-    private static func makePlinthTexture() -> TextureResource? {
-        if let cached = plinthTextureCache {
-            return cached
+    private static func makePlinthTexture(width: Float, depth: Float) -> TextureResource? {
+        let size = CGSize(width: (CGFloat(width) * 1024).rounded(), height: (CGFloat(depth) * 1024).rounded())
+        if let cached = plinthTextureCache, cached.size == size {
+            return cached.texture
         }
-        let side: CGFloat = 1024
-        let size = CGSize(width: side, height: side)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = false
 
         let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             let cg = ctx.cgContext
-            let outerRect = CGRect(x: 16, y: 16, width: side - 32, height: side - 32)
-            let cornerRadius: CGFloat = 96
+            let outerRect = CGRect(x: 16, y: 16, width: size.width - 32, height: size.height - 32)
+            let cornerRadius: CGFloat = 36
             let outerPath = UIBezierPath(roundedRect: outerRect, cornerRadius: cornerRadius)
 
             // Clip grid cleanly inside rounded architectural base.
@@ -1240,19 +1246,18 @@ public enum TrackMeshBuilder {
             // Subtle Cartesian wireframe grid.
             cg.setStrokeColor(UIColor(white: 1.0, alpha: 0.065).cgColor)
             cg.setLineWidth(1.5)
-            let steps = 16
-            let stepSize = side / CGFloat(steps)
-            for i in 1..<steps {
-                let pos = CGFloat(i) * stepSize
-                cg.move(to: CGPoint(x: pos, y: 0))
-                cg.addLine(to: CGPoint(x: pos, y: side))
-                cg.move(to: CGPoint(x: 0, y: pos))
-                cg.addLine(to: CGPoint(x: side, y: pos))
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            for offset in stride(from: -512, through: 512, by: 64) {
+                let x = center.x + CGFloat(offset)
+                let y = center.y + CGFloat(offset)
+                cg.move(to: CGPoint(x: x, y: 0))
+                cg.addLine(to: CGPoint(x: x, y: size.height))
+                cg.move(to: CGPoint(x: 0, y: y))
+                cg.addLine(to: CGPoint(x: size.width, y: y))
             }
             cg.strokePath()
 
             // Concentric radar / telemetry reference rings.
-            let center = CGPoint(x: side * 0.5, y: side * 0.5)
             cg.setStrokeColor(UIColor(white: 1.0, alpha: 0.085).cgColor)
             cg.setLineWidth(1.5)
             for radius in [160, 310, 445] as [CGFloat] {
@@ -1285,7 +1290,7 @@ public enum TrackMeshBuilder {
         }
 
         let tex = SpatialTextureFactory.makeTexture(from: image, semantic: .color)
-        plinthTextureCache = tex
+        if let tex { plinthTextureCache = (size, tex) }
         return tex
     }
 }

@@ -60,19 +60,21 @@ final class TabletopSceneController {
         let pitchQuat = simd_quatf(angle: clampedPitch, axis: SIMD3<Float>(1, 0, 0))
         tabletopRoot.orientation = pitchQuat * yawQuat
         tabletopRoot.scale = SIMD3<Float>(repeating: clampedScale)
-        alignTrackToFloor()
+        alignTrackToVolume()
     }
 
     func updateVolumeBounds(_ bounds: BoundingBox) {
         guard bounds.min.y.isFinite, bounds.max.y > bounds.min.y,
-              bounds.min.y != volumeBounds?.min.y || bounds.max.y != volumeBounds?.max.y else { return }
+              bounds.extents.z.isFinite, bounds.extents.z > 0,
+              bounds.min.y != volumeBounds?.min.y || bounds.max.y != volumeBounds?.max.y
+                || bounds.extents.z != volumeBounds?.extents.z else { return }
         volumeBounds = bounds
-        alignTrackToFloor()
+        alignTrackToVolume()
     }
 
     // visionOS places the move bar at the volume edge. Keep the lowest corner of
     // the transformed track flush with that edge, including after tilt and zoom.
-    private func alignTrackToFloor() {
+    private func alignTrackToVolume() {
         guard let volume = volumeBounds, let track = trackBounds else { return }
         let matrix = tabletopRoot.transform.matrix
         let vertical = SIMD3<Float>(matrix.columns.0.y, matrix.columns.1.y, matrix.columns.2.y)
@@ -81,6 +83,14 @@ final class TabletopSceneController {
         // Center oversized tilted tracks so any clipping is shared between both edges.
         let offset = min(volume.min.y + radius, volume.center.y) - centerY
         tabletopRoot.position.y = offset
+
+        // The system handle sits at the front (+Z). Keep a small clearance
+        // for billboards, and fall back to centering when zoomed beyond the volume.
+        let forward = SIMD3<Float>(matrix.columns.0.z, matrix.columns.1.z, matrix.columns.2.z)
+        let depthRadius = simd_dot(abs(forward), track.extents) * 0.5
+        // The reported Z origin can shift after attachment. Use half-depth from scene zero.
+        let travel = max(0, volume.extents.z * 0.5 - depthRadius - 0.035)
+        tabletopRoot.position.z = travel - simd_dot(forward, track.center)
     }
 
     func bindSceneIfAvailable() {
@@ -130,7 +140,7 @@ final class TabletopSceneController {
 
         // Measure only on circuit changes, never on per-frame car updates.
         trackBounds = trackContainer.visualBounds(relativeTo: tabletopRoot)
-        alignTrackToFloor()
+        alignTrackToVolume()
         provider.normalizer = built.normalizer
         provider.resetClockAnchor()
 
