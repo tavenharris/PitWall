@@ -27,7 +27,7 @@ final class TabletopSceneController {
 
     // Spatial manipulation state (mutated directly on tabletopRoot without triggering SwiftUI re-renders).
     var committedYaw: Float = 0.0
-    var committedPitch: Float = 0.24
+    var committedPitch: Float = 0.0
     var committedScale: Float = 0.90
     var isDragging = false
     var isMagnifying = false

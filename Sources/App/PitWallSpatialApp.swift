@@ -33,7 +33,7 @@ struct PitWallSpatialApp: App {
 
     var body: some Scene {
         // MARK: - Primary Race Hub Window (Opens Alone on Launch)
-        WindowGroup(id: PitWallConstants.raceHubWindowID) {
+        Window("PitWall Race Hub", id: PitWallConstants.raceHubWindowID) {
             RaceHubSceneContainer(
                 store: store,
                 settings: settings,
@@ -45,6 +45,7 @@ struct PitWallSpatialApp: App {
                 await prefetchPastSeasonsIfNeeded()
             }
         }
+        .defaultLaunchBehavior(.presented)
         .defaultSize(width: 1080, height: 740)
 
         // MARK: - OS-Enforced Singleton World Feed Window (Master Clock)
@@ -65,38 +66,21 @@ struct PitWallSpatialApp: App {
                 await prefetchPastSeasonsIfNeeded()
             }
         }
+        .defaultLaunchBehavior(.suppressed)
         .windowStyle(.plain)
         .defaultSize(width: 820, height: 500)
 
         // MARK: - 3D Volumetric Tabletop Circuit
         WindowGroup(id: PitWallConstants.volumetricWindowID) {
-            TabletopSceneContainer(
-                store: store,
-                settings: settings,
-                syncCoordinator: syncCoordinator
-            )
+            TabletopSceneContainer(store: store)
             .task {
                 wireMasterTelemetrySync()
                 await prefetchPastSeasonsIfNeeded()
             }
         }
+        .defaultLaunchBehavior(.suppressed)
         .windowStyle(.volumetric)
         .defaultSize(width: 1.25, height: 0.72, depth: 1.25, in: .meters)
-
-        // MARK: - Live Timing Tower Window
-        WindowGroup(id: PitWallConstants.timingTowerWindowID) {
-            TimingTowerSceneContainer(
-                store: store,
-                settings: settings,
-                syncCoordinator: syncCoordinator
-            )
-            .task {
-                wireMasterTelemetrySync()
-                await prefetchPastSeasonsIfNeeded()
-            }
-        }
-        .windowStyle(.plain)
-        .defaultSize(width: 580, height: 780)
 
         // MARK: - Selected Driver Telemetry Inspector
         WindowGroup(id: PitWallConstants.driverInspectorWindowID) {
@@ -110,6 +94,7 @@ struct PitWallSpatialApp: App {
                 await prefetchPastSeasonsIfNeeded()
             }
         }
+        .defaultLaunchBehavior(.suppressed)
         .windowStyle(.plain)
         .defaultSize(width: 500, height: 640)
 
@@ -132,6 +117,7 @@ struct PitWallSpatialApp: App {
                 await prefetchPastSeasonsIfNeeded()
             }
         }
+        .defaultLaunchBehavior(.suppressed)
         .windowStyle(.plain)
         .defaultSize(width: 820, height: 500)
 
@@ -139,6 +125,7 @@ struct PitWallSpatialApp: App {
         WindowGroup(id: PitWallConstants.settingsWindowID) {
             SettingsSceneContainer(store: store, settings: settings)
         }
+        .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 540, height: 620)
     }
 
@@ -271,6 +258,7 @@ private struct RaceHubSceneContainer: View {
 
     @Environment(\.openWindow) private var openWindow
     @State private var showingLoginSheet = false
+    @State private var launchingRace: SessionSummary?
     private let f1Auth = F1TVSessionAuth.shared
 
     var body: some View {
@@ -286,8 +274,16 @@ private struct RaceHubSceneContainer: View {
             onOpenTrackVolume: {
                 openWindow(id: PitWallConstants.volumetricWindowID)
             },
-            onOpenTimingTower: {
-                openWindow(id: PitWallConstants.timingTowerWindowID)
+            timingContent: {
+                if let launchingRace {
+                    ProgressView("Loading \(launchingRace.displayTitle)…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if syncCoordinator.activeSession?.sessionKey != store.selectedSession?.sessionKey {
+                    ContentUnavailableView("Race unavailable", systemImage: "flag.checkered",
+                                           description: Text(store.errorMessage ?? "Return to Race Hub to try again."))
+                } else {
+                    TimingTowerContainer(store: store, settings: settings, syncCoordinator: syncCoordinator)
+                }
             },
             onOpenInspector: {
                 openWindow(id: PitWallConstants.driverInspectorWindowID)
@@ -332,6 +328,9 @@ private struct RaceHubSceneContainer: View {
 
     @MainActor
     private func launchRace(_ session: SessionSummary) async {
+        launchingRace = session
+        defer { launchingRace = nil }
+
         // Resolve best F1 TV URL: saved bookmark -> public catalog match -> search fallback.
         let resolvedURL: URL
         let isDirect: Bool
@@ -359,9 +358,6 @@ private struct RaceHubSceneContainer: View {
         if syncCoordinator.openTrackVolumeOnLaunch {
             openWindow(id: PitWallConstants.volumetricWindowID)
         }
-        if syncCoordinator.openTimingTowerOnLaunch {
-            openWindow(id: PitWallConstants.timingTowerWindowID)
-        }
         if syncCoordinator.openInspectorOnLaunch {
             openWindow(id: PitWallConstants.driverInspectorWindowID)
         }
@@ -372,8 +368,6 @@ private struct RaceHubSceneContainer: View {
 
 private struct TabletopSceneContainer: View {
     let store: LiveTelemetryStore
-    let settings: AppSettingsStore
-    let syncCoordinator: PlaybackSyncCoordinator
 
     @Environment(\.openWindow) private var openWindow
 
@@ -383,43 +377,10 @@ private struct TabletopSceneContainer: View {
                 openWindow(id: PitWallConstants.driverInspectorWindowID)
             }
         }
-        .ornament(
-            visibility: .visible,
-            attachmentAnchor: .scene(.top),
-            contentAlignment: .bottom
-        ) {
-            RaceControlBannerView(
-                messages: store.timingSnapshot.activeMessages,
-                flagStatus: store.timingSnapshot.flagStatus
-            )
-            .padding(.bottom, 12)
-        }
-        .ornament(
-            visibility: .visible,
-            attachmentAnchor: .scene(.bottom),
-            contentAlignment: .top
-        ) {
-            SyncControlOrnamentView(
-                store: store,
-                onOpenTimingTower: {
-                    openWindow(id: PitWallConstants.timingTowerWindowID)
-                },
-                onOpenInspector: {
-                    openWindow(id: PitWallConstants.driverInspectorWindowID)
-                },
-                onOpenMainFeed: {
-                    openWindow(id: PitWallConstants.mainWorldFeedWindowID)
-                },
-                onOpenSettings: {
-                    openWindow(id: PitWallConstants.settingsWindowID)
-                }
-            )
-            .padding(.top, 10)
-        }
     }
 }
 
-private struct TimingTowerSceneContainer: View {
+private struct TimingTowerContainer: View {
     let store: LiveTelemetryStore
     let settings: AppSettingsStore
     let syncCoordinator: PlaybackSyncCoordinator
@@ -428,34 +389,34 @@ private struct TimingTowerSceneContainer: View {
     @State private var showingVideoLauncher = false
 
     var body: some View {
-        TimingTowerView(
-            store: store,
-            onOpenInspector: { _ in
-                openWindow(id: PitWallConstants.driverInspectorWindowID)
-            },
-            onOpenOnboard: { driver in
-                let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
-                openWindow(
-                    id: PitWallConstants.videoFeedWindowID,
-                    value: VideoFeedConfig.driverOnboard(driver: driver, url: raceURL)
-                )
-            }
-        )
+        VStack(spacing: 8) {
+            TimingTowerView(
+                store: store,
+                onOpenInspector: { _ in
+                    openWindow(id: PitWallConstants.driverInspectorWindowID)
+                },
+                onOpenOnboard: { driver in
+                    let raceURL = syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
+                    openWindow(
+                        id: PitWallConstants.videoFeedWindowID,
+                        value: VideoFeedConfig.driverOnboard(driver: driver, url: raceURL)
+                    )
+                }
+            )
+
+            RaceControlBannerView(
+                messages: store.timingSnapshot.activeMessages,
+                flagStatus: store.timingSnapshot.flagStatus
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+        }
         .ornament(
             visibility: .visible,
             attachmentAnchor: .scene(.bottom),
             contentAlignment: .top
         ) {
             HStack(spacing: 10) {
-                Button {
-                    openWindow(id: PitWallConstants.raceHubWindowID)
-                } label: {
-                    Label("Race Hub", systemImage: "rectangle.stack.badge.play")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-                .hoverEffect(.highlight)
-
                 Button {
                     openWindow(id: PitWallConstants.volumetricWindowID)
                 } label: {

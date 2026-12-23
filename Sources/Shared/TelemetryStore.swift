@@ -81,7 +81,6 @@ public enum PitWallConstants {
     public static let defaultF1TVURL = URL(string: "https://f1tv.formula1.com")!
     public static let raceHubWindowID = "pitwall-race-hub"
     public static let volumetricWindowID = "pitwall-track-volume"
-    public static let timingTowerWindowID = "pitwall-timing-tower"
     public static let driverInspectorWindowID = "pitwall-driver-inspector"
     public static let mainWorldFeedWindowID = "pitwall-world-feed"
     public static let videoFeedWindowID = "video-feed"

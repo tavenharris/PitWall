@@ -13,16 +13,16 @@ public enum RaceHubSessionFilter: String, CaseIterable, Identifiable, Sendable {
 /// Primary visionOS Race Hub launcher window.
 ///
 /// Opens alone on launch so the user can pick a race (Demo, 2026, 2025, or 2024), choose which
-/// companion windows open alongside it (World Feed, 3D Track, Timing Tower, Inspector), spawn
+/// companion windows open alongside it (World Feed, 3D Track, Inspector), spawn
 /// synced Driver Onboards, and trigger a manual **Sync All** command matching the World Feed master clock.
 @MainActor
-public struct RaceHubView<Store: TelemetryStore>: View {
+public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     private let store: Store
     private let syncCoordinator: PlaybackSyncCoordinator
     private let onSelectRace: (SessionSummary) async -> Void
     private let onOpenWorldFeed: () -> Void
     private let onOpenTrackVolume: () -> Void
-    private let onOpenTimingTower: () -> Void
+    private let timingContent: () -> TimingContent
     private let onOpenInspector: () -> Void
     private let onOpenOnboard: (DriverInfo) -> Void
     private let onOpenSettings: () -> Void
@@ -36,6 +36,7 @@ public struct RaceHubView<Store: TelemetryStore>: View {
     @State private var searchText: String = ""
     @State private var isLoadingSeason: Bool = false
     @State private var launchingSessionKey: Int?
+    @State private var showingTimingTower = false
     @State private var syncFeedbackText: String?
     @State private var matchLapNumber: Int = 1
 
@@ -47,7 +48,7 @@ public struct RaceHubView<Store: TelemetryStore>: View {
         onSelectRace: @escaping (SessionSummary) async -> Void,
         onOpenWorldFeed: @escaping () -> Void,
         onOpenTrackVolume: @escaping () -> Void,
-        onOpenTimingTower: @escaping () -> Void,
+        @ViewBuilder timingContent: @escaping () -> TimingContent,
         onOpenInspector: @escaping () -> Void,
         onOpenOnboard: @escaping (DriverInfo) -> Void,
         onOpenSettings: @escaping () -> Void,
@@ -60,7 +61,7 @@ public struct RaceHubView<Store: TelemetryStore>: View {
         self.onSelectRace = onSelectRace
         self.onOpenWorldFeed = onOpenWorldFeed
         self.onOpenTrackVolume = onOpenTrackVolume
-        self.onOpenTimingTower = onOpenTimingTower
+        self.timingContent = timingContent
         self.onOpenInspector = onOpenInspector
         self.onOpenOnboard = onOpenOnboard
         self.onOpenSettings = onOpenSettings
@@ -157,6 +158,11 @@ public struct RaceHubView<Store: TelemetryStore>: View {
                 }
                 .padding(24)
             }
+            .navigationDestination(isPresented: $showingTimingTower) {
+                timingContent()
+                    .navigationTitle("Race Timing")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
             .navigationTitle("PitWall Race Hub")
             .searchable(text: $searchText, prompt: "Search country, circuit, or session")
             .toolbar {
@@ -181,6 +187,7 @@ public struct RaceHubView<Store: TelemetryStore>: View {
             }
         }
         .glassBackgroundEffect()
+        .onDisappear { showingTimingTower = false }
         .onAppear {
             if !hasUserChangedYear, let firstNonDemo = store.availableSessions.first(where: { !$0.isDemo }) {
                 selectedYear = firstNonDemo.year
@@ -228,12 +235,6 @@ public struct RaceHubView<Store: TelemetryStore>: View {
                     tint: .cyan
                 )
                 companionToggleChip(
-                    title: "Timing Tower",
-                    symbol: "list.number",
-                    isOn: $coordinator.openTimingTowerOnLaunch,
-                    tint: .orange
-                )
-                companionToggleChip(
                     title: "Inspector",
                     symbol: "gauge.with.dots.needle.67percent",
                     isOn: $coordinator.openInspectorOnLaunch,
@@ -245,7 +246,9 @@ public struct RaceHubView<Store: TelemetryStore>: View {
                 HStack(spacing: 6) {
                     quickOpenButton("World Feed", symbol: "tv", action: onOpenWorldFeed)
                     quickOpenButton("3D Track", symbol: "cube.transparent", action: onOpenTrackVolume)
-                    quickOpenButton("Timing", symbol: "list.number", action: onOpenTimingTower)
+                    quickOpenButton("Timing", symbol: "list.number") {
+                        showingTimingTower = true
+                    }
                 }
             }
         }
@@ -584,6 +587,7 @@ public struct RaceHubView<Store: TelemetryStore>: View {
             guard launchingSessionKey == nil else { return }
             launchingSessionKey = session.sessionKey
             Task {
+                showingTimingTower = true
                 await onSelectRace(session)
                 launchingSessionKey = nil
             }

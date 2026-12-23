@@ -34,7 +34,6 @@ public final class PlaybackSyncCoordinator {
         static let raceVideoOffsets = "pitwall.raceVideoOffsets.v1"
         static let openWorldFeed = "pitwall.hub.openWorldFeed"
         static let openTrackVolume = "pitwall.hub.openTrackVolume"
-        static let openTimingTower = "pitwall.hub.openTimingTower"
         static let openInspector = "pitwall.hub.openInspector"
         static let autoSyncEnabled = "pitwall.sync.autoSyncEnabled"
     }
@@ -55,9 +54,6 @@ public final class PlaybackSyncCoordinator {
     }
     public var openTrackVolumeOnLaunch: Bool {
         didSet { defaults.set(openTrackVolumeOnLaunch, forKey: StorageKeys.openTrackVolume) }
-    }
-    public var openTimingTowerOnLaunch: Bool {
-        didSet { defaults.set(openTimingTowerOnLaunch, forKey: StorageKeys.openTimingTower) }
     }
     public var openInspectorOnLaunch: Bool {
         didSet { defaults.set(openInspectorOnLaunch, forKey: StorageKeys.openInspector) }
@@ -110,7 +106,6 @@ public final class PlaybackSyncCoordinator {
         }
         self.openWorldFeedOnLaunch = defaults.object(forKey: StorageKeys.openWorldFeed) as? Bool ?? true
         self.openTrackVolumeOnLaunch = defaults.object(forKey: StorageKeys.openTrackVolume) as? Bool ?? true
-        self.openTimingTowerOnLaunch = defaults.object(forKey: StorageKeys.openTimingTower) as? Bool ?? true
         self.openInspectorOnLaunch = defaults.object(forKey: StorageKeys.openInspector) as? Bool ?? false
         self.autoSyncEnabled = defaults.object(forKey: StorageKeys.autoSyncEnabled) as? Bool ?? true
     }
