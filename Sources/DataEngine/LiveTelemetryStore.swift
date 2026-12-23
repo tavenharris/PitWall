@@ -39,6 +39,7 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private let liveTransport: LiveTelemetryTransport
     @ObservationIgnored private let ringBuffer: TelemetryRingBuffer
 
+    @ObservationIgnored private var positionHistory: [OpenF1Position] = []
     @ObservationIgnored private var laps: [OpenF1Lap] = []
     @ObservationIgnored private var stints: [OpenF1Stint] = []
     @ObservationIgnored private var pitStops: [OpenF1Pit] = []
@@ -104,6 +105,7 @@ public final class LiveTelemetryStore: TelemetryStore {
             availableSessions.insert(sample.session, at: 0)
         }
 
+        positionHistory = []
         laps = sample.laps
         stints = sample.stints
         pitStops = sample.pitStops
@@ -179,6 +181,10 @@ public final class LiveTelemetryStore: TelemetryStore {
     }
 
     public func seek(to timestamp: Date) {
+        seek(to: timestamp, prioritizeCancelExisting: true)
+    }
+
+    public func seek(to timestamp: Date, prioritizeCancelExisting: Bool) {
         let clamped: Date
         if syncClock.sessionEndTime > syncClock.sessionStartTime {
             clamped = min(max(timestamp, syncClock.sessionStartTime), syncClock.sessionEndTime)
@@ -189,7 +195,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         refreshSnapshotsNow()
         if case .replay = syncClock.playbackMode, selectedSession?.isDemo != true {
             let effectiveTarget = syncClock.effectiveTimestamp()
-            scheduleWindowBufferingIfNeeded(around: effectiveTarget, prioritizeCancelExisting: true)
+            scheduleWindowBufferingIfNeeded(around: effectiveTarget, prioritizeCancelExisting: prioritizeCancelExisting)
         }
     }
 
@@ -346,6 +352,14 @@ public final class LiveTelemetryStore: TelemetryStore {
 
             let fetchedDrivers = try await openF1Client.fetchDrivers(sessionKey: session.sessionKey)
             let fetchedLaps = try await openF1Client.fetchLaps(sessionKey: session.sessionKey)
+            let fetchedPositions: [OpenF1Position]
+            do {
+                fetchedPositions = try await openF1Client.fetchPositions(sessionKey: session.sessionKey)
+                dataEngineLogger.notice("Loaded \(fetchedPositions.count, privacy: .public) position updates for \(session.sessionKey, privacy: .public)")
+            } catch {
+                dataEngineLogger.warning("Using estimated order: \(error.localizedDescription, privacy: .public)")
+                fetchedPositions = []
+            }
             let fetchedStints = try await openF1Client.fetchStints(sessionKey: session.sessionKey)
             let fetchedPits = try await openF1Client.fetchPitStops(sessionKey: session.sessionKey)
             let fetchedRC = try await openF1Client.fetchRaceControl(sessionKey: session.sessionKey)
@@ -404,6 +418,7 @@ public final class LiveTelemetryStore: TelemetryStore {
             selectedSession = session
             circuit = loadedCircuit
             setDrivers(fetchedDrivers.map { $0.toDriverInfo() })
+            positionHistory = fetchedPositions
             laps = fetchedLaps
             stints = fetchedStints
             pitStops = fetchedPits
@@ -552,6 +567,7 @@ public final class LiveTelemetryStore: TelemetryStore {
 
         await openF1Client.setAPIToken(apiToken)
 
+        positionHistory = []
         syncClock.playbackMode = .live
         syncClock.delayOffsetSeconds = SyncClockState.defaultLiveDelaySeconds
         syncClock.isPlaying = true
@@ -629,7 +645,8 @@ public final class LiveTelemetryStore: TelemetryStore {
             pitStops: pitStops,
             raceControl: raceControl,
             circuit: circuit,
-            ringBuffer: ringBuffer
+            ringBuffer: ringBuffer,
+            positionHistory: positionHistory
         )
     }
 }

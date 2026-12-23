@@ -92,6 +92,8 @@ public final class PlaybackSyncCoordinator {
     @ObservationIgnored
     private var lastReportedAt: Date = .distantPast
     @ObservationIgnored
+    public var onMasterClockTick: (@MainActor (Date?, TimeInterval, Bool) -> Void)?
+    @ObservationIgnored
     public var onMasterSyncTelemetry: (@MainActor (Date?, TimeInterval, Bool) -> Void)?
 
     public init(
@@ -165,12 +167,16 @@ public final class PlaybackSyncCoordinator {
 
     // MARK: - Per-Race Video ↔ Telemetry Offset Calibration
 
+    public func hasVideoCalibration(for sessionKey: Int) -> Bool {
+        videoOffsetsBySessionKey[String(sessionKey)] != nil
+    }
+
     public func videoToTelemetryOffset(for sessionKey: Int) -> TimeInterval {
         videoOffsetsBySessionKey["\(sessionKey)"] ?? 0
     }
 
     public func setVideoToTelemetryOffset(_ offsetSeconds: TimeInterval, for sessionKey: Int) {
-        videoOffsetsBySessionKey["\(sessionKey)"] = offsetSeconds
+        videoOffsetsBySessionKey[String(sessionKey)] = offsetSeconds == 0 ? nil : offsetSeconds
         defaults.set(videoOffsetsBySessionKey, forKey: StorageKeys.raceVideoOffsets)
         if activeSession?.sessionKey == sessionKey {
             activeVideoToTelemetryOffset = offsetSeconds
@@ -273,6 +279,8 @@ public final class PlaybackSyncCoordinator {
                 now: now
             )
             onMasterSyncTelemetry?(wallClockTimestamp, safeElapsed, isPlaying)
+        } else if autoSyncEnabled && isPlaying {
+            onMasterClockTick?(wallClockTimestamp, safeElapsed, isPlaying)
         }
     }
 

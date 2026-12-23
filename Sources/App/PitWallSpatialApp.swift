@@ -167,6 +167,14 @@ struct PitWallSpatialApp: App {
 
     @MainActor
     private func wireMasterTelemetrySync() {
+        // Correct accumulated drift even when the track window (which advances replay) is closed.
+        syncCoordinator.onMasterClockTick = { [weak store] wallClock, elapsed, playing in
+            guard let store, case .replay(let key) = store.syncClock.playbackMode,
+                  key == syncCoordinator.activeSession?.sessionKey,
+                  store.selectedSession?.isDemo == false else { return }
+            _ = syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed, into: store,
+                              isPlaying: playing, correctingDrift: true)
+        }
         syncCoordinator.onMasterSyncTelemetry = { [weak store] wallClock, elapsed, isPlaying in
             guard let store else { return }
             _ = syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed, into: store, isPlaying: isPlaying)
@@ -191,7 +199,8 @@ struct PitWallSpatialApp: App {
         wallClock: Date?,
         elapsedVideoSeconds: TimeInterval,
         into targetStore: LiveTelemetryStore? = nil,
-        isPlaying: Bool? = nil
+        isPlaying: Bool? = nil,
+        correctingDrift: Bool = false
     ) -> String {
         let activeStore = targetStore ?? store
         guard !activeStore.drivers.isEmpty else {
@@ -199,28 +208,27 @@ struct PitWallSpatialApp: App {
             return "Load a session first (no drivers)"
         }
 
-        if let wallClock {
+        let clock = activeStore.syncClock
+        switch clock.playbackMode {
+        case .live:
+            guard let wallClock else { return "Live sync needs HLS program-date-time" }
             activeStore.alignToVideoTimestamp(wallClock)
             if let isPlaying {
                 activeStore.syncClock.isPlaying = isPlaying
             }
             appLogger.notice("Aligned telemetry via wall-clock timestamp: \(wallClock.ISO8601Format(), privacy: .public)")
             return "Synced (Wall-Clock)"
-        }
-
-        switch activeStore.syncClock.playbackMode {
-        case .live:
-            return "Live sync needs HLS program-date-time"
-        case .replay:
-            let duration = max(activeStore.syncClock.sessionEndTime.timeIntervalSince(activeStore.syncClock.sessionStartTime), 1.0)
+        case .replay(let key):
+            let duration = max(clock.sessionEndTime.timeIntervalSince(clock.sessionStartTime), 1.0)
             let isDemo = activeStore.selectedSession?.isDemo == true
-            let calibratedOffset: TimeInterval
-            if !isDemo, let key = activeStore.selectedSession?.sessionKey {
-                calibratedOffset = syncCoordinator.videoToTelemetryOffset(for: key)
+            let calibratedOffset = isDemo ? 0 : syncCoordinator.videoToTelemetryOffset(for: key)
+            let adjustedSeconds: TimeInterval
+            if !isDemo, !syncCoordinator.hasVideoCalibration(for: key), let wallClock,
+               wallClock >= clock.sessionStartTime, wallClock <= clock.sessionEndTime {
+                adjustedSeconds = wallClock.timeIntervalSince(clock.sessionStartTime)
             } else {
-                calibratedOffset = 0
+                adjustedSeconds = elapsedVideoSeconds + calibratedOffset
             }
-            let adjustedSeconds = elapsedVideoSeconds + calibratedOffset
             let clampedOffset: TimeInterval
             let labelPrefix: String
             if isDemo && adjustedSeconds > duration {
@@ -231,6 +239,13 @@ struct PitWallSpatialApp: App {
                 labelPrefix = "Synced Replay @"
             }
             let target = activeStore.syncClock.sessionStartTime.addingTimeInterval(clampedOffset)
+            if correctingDrift && abs(target.timeIntervalSince(clock.currentPlaybackTime)) < 1 {
+                return "In sync"
+            }
+            if correctingDrift {
+                activeStore.seek(to: target, prioritizeCancelExisting: false)
+                return "Corrected replay drift"
+            }
             activeStore.setDelayOffset(0.0)
             activeStore.seek(to: target)
             if let isPlaying {

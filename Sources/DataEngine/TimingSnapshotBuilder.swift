@@ -16,6 +16,7 @@ public enum TimingSnapshotBuilder: Sendable {
         raceControl: [OpenF1RaceControl],
         circuit: CircuitLayout?,
         ringBuffer: TelemetryRingBuffer,
+        positionHistory: [OpenF1Position] = [],
         totalLapsOverride: Int? = nil,
         maxMessages: Int = 20
     ) -> TimingSnapshot {
@@ -207,7 +208,16 @@ public enum TimingSnapshotBuilder: Sendable {
         }
 
         // 6. Sort classification P1..PN and compute gaps/intervals.
+        // Position is a sparse change feed. Reconstruct as of the playhead even after a backward seek.
+        var latest: [Int: OpenF1Position] = [:]
+        for update in positionHistory where update.date <= timestamp && update.position > 0 {
+            if let previous = latest[update.driverNumber], previous.date > update.date { continue }
+            latest[update.driverNumber] = update
+        }
         let sortedRecords = progressRecords.sorted { lhs, rhs in
+            let left = latest[lhs.driverNumber]?.position ?? Int.max
+            let right = latest[rhs.driverNumber]?.position ?? Int.max
+            if left != right { return left < right }
             if lhs.hasLapOrTrackData != rhs.hasLapOrTrackData {
                 return lhs.hasLapOrTrackData && !rhs.hasLapOrTrackData
             }

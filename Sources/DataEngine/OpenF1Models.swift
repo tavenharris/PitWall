@@ -1,4 +1,15 @@
 import Foundation
+
+public struct OpenF1Position: Decodable, Sendable {
+    public let date: Date
+    public let driverNumber: Int
+    public let position: Int
+
+    enum CodingKeys: String, CodingKey {
+        case date, position
+        case driverNumber = "driver_number"
+    }
+}
 import PitWallShared
 import simd
 

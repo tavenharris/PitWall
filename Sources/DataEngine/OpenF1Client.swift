@@ -86,6 +86,10 @@ public actor OpenF1Client {
         return try await get(path: "car_data", parameters: params)
     }
 
+    public func fetchPositions(sessionKey: Int) async throws -> [OpenF1Position] {
+        try await get(path: "position", parameters: [("session_key", "=", String(sessionKey))])
+    }
+
     public func fetchLaps(sessionKey: Int, driverNumber: Int? = nil) async throws -> [OpenF1Lap] {
         var params: [(String, String, String)] = [("session_key", "=", "\(sessionKey)")]
         if let driverNumber {
