@@ -8,6 +8,7 @@ public struct PlaybackSyncCommand: Equatable, Sendable {
     public let isPlaying: Bool
     public let wallClockTimestamp: Date?
     public let issuedAt: Date
+    public let explicitSync: Bool
 
     /// A paused replay can be positioned precisely without interrupting moving video.
     public static func needsFollowerSeek(drift: TimeInterval, isPlaying: Bool) -> Bool {
@@ -19,13 +20,15 @@ public struct PlaybackSyncCommand: Equatable, Sendable {
         targetElapsedSeconds: TimeInterval,
         isPlaying: Bool,
         wallClockTimestamp: Date?,
-        issuedAt: Date = Date()
+        issuedAt: Date = Date(),
+        explicitSync: Bool = false
     ) {
         self.generation = generation
         self.targetElapsedSeconds = max(0, targetElapsedSeconds)
         self.isPlaying = isPlaying
         self.wallClockTimestamp = wallClockTimestamp
         self.issuedAt = issuedAt
+        self.explicitSync = explicitSync
     }
 }
 
@@ -318,7 +321,7 @@ public final class PlaybackSyncCoordinator {
             elapsedSeconds: elapsed,
             isPlaying: masterIsPlaying,
             wallClockTimestamp: masterWallClockTimestamp,
-            now: now
+            now: now, explicitSync: true
         )
         onMasterSyncTelemetry?(masterWallClockTimestamp, elapsed, masterIsPlaying)
         return cmd
@@ -337,7 +340,8 @@ public final class PlaybackSyncCoordinator {
         elapsedSeconds: TimeInterval,
         isPlaying: Bool,
         wallClockTimestamp: Date?,
-        now: Date
+        now: Date,
+        explicitSync: Bool = false
     ) -> PlaybackSyncCommand {
         commandGeneration += 1
         let command = PlaybackSyncCommand(
@@ -345,7 +349,7 @@ public final class PlaybackSyncCoordinator {
             targetElapsedSeconds: elapsedSeconds,
             isPlaying: isPlaying,
             wallClockTimestamp: wallClockTimestamp,
-            issuedAt: now
+            issuedAt: now, explicitSync: explicitSync
         )
         latestCommand = command
         return command

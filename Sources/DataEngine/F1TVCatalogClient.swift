@@ -204,6 +204,50 @@ public actor F1TVCatalogClient {
         playbackPath: String,
         ascendonToken: String
     ) async throws -> PlayableStream {
+        let streams = try await resolveStreams(playbackPath: playbackPath, ascendonToken: ascendonToken, mode: .hlsOnly)
+        guard let first = streams.first else { throw PlaybackError.missingStreamURL }
+        return first
+    }
+
+    #if DEBUG
+    /// Keep diagnostic discovery independent of the normal HLS-only cache.
+    public func replayProbeStreams(playbackPath: String, ascendonToken: String) async throws -> [PlayableStream] {
+        try await resolveStreams(playbackPath: playbackPath, ascendonToken: ascendonToken, mode: .diagnostic)
+    }
+    #endif
+
+    private enum Resolution { case hlsOnly, automatic, diagnostic }
+
+    public enum ReplaySource: Equatable, Sendable {
+        case hls(URL)
+        case dash(URL)
+    }
+
+    /// Only clear streams are eligible for the app-owned player. Protected streams
+    /// continue through the provider's player and normal account flow.
+    public static func replaySource(for stream: PlayableStream) -> ReplaySource? {
+        guard stream.streamURL.scheme?.lowercased() == "https", stream.streamURL.host != nil,
+              stream.laURL == nil, stream.drmToken == nil, stream.certificateURL == nil,
+              ["", "clear", "none"].contains(stream.drmType?.lowercased() ?? "") else { return nil }
+        let ext = stream.streamURL.pathExtension.lowercased()
+        if ext == "mpd" { return .dash(stream.streamURL) }
+        if ext == "m3u8" { return .hls(stream.streamURL) }
+        if stream.streamType.uppercased().contains("DASH") { return .dash(stream.streamURL) }
+        if stream.streamType.uppercased().contains("HLS") { return .hls(stream.streamURL) }
+        return nil
+    }
+
+    public func resolveReplay(contentId: String, feed: VideoFeedType, token: String) async throws -> ReplaySource? {
+        let meta = await fetchChannels(contentId: contentId)
+        guard !meta.isEncrypted else { return nil }
+        let channel = Self.selectChannel(for: feed, in: meta.streams, contentId: contentId)
+        if case .driverOnboard = feed, channel.channelId == 0 { return nil }
+        let streams = try await resolveStreams(playbackPath: channel.playbackPath, ascendonToken: token, mode: .automatic)
+        return streams.first.flatMap(Self.replaySource)
+    }
+
+    private func resolveStreams(playbackPath: String, ascendonToken: String, mode: Resolution) async throws -> [PlayableStream] {
+        var candidates: [PlayableStream] = []
         let trimmed = playbackPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let normalizedPath: String
         if let range = trimmed.range(of: "CONTENT/") {
@@ -214,15 +258,18 @@ public actor F1TVCatalogClient {
 
         // Fail fast if this contentId already proved DASH-only (avoids ~5s probe delay on every onboard window).
         let cacheKey = normalizedPath
-        if dashOnlyContentIDs.contains(cacheKey) {
+        if mode == .hlsOnly && dashOnlyContentIDs.contains(cacheKey) {
             throw PlaybackError.webPlaybackRequired
         }
 
+        // Avoid waiting through four network timeouts before showing the website.
         let profiles = ["BIG_SCREEN_HLS", "MOBILE_HLS", "TABLET_HLS", "WEB_HLS"]
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
         var lastError: Error?
         var receivedWebStream = false
 
         for profile in profiles {
+            try Task.checkCancellation()
             let fullPath = "/2.0/R/ENG/\(profile)/ALL/\(normalizedPath)"
             guard let url = URL(string: fullPath, relativeTo: baseURL)?.absoluteURL else {
                 lastError = PlaybackError.invalidURL
@@ -230,7 +277,13 @@ public actor F1TVCatalogClient {
             }
 
             var request = URLRequest(url: url)
-            request.timeoutInterval = 10.0
+            if mode == .automatic {
+                let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                guard remaining > 0 else { break }
+                request.timeoutInterval = remaining
+            } else {
+                request.timeoutInterval = 10
+            }
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
             request.setValue(ascendonToken, forHTTPHeaderField: "ascendontoken")
@@ -261,8 +314,18 @@ public actor F1TVCatalogClient {
                 let ext = playable.streamURL.pathExtension.lowercased()
                 let pathLower = playable.streamURL.path.lowercased()
                 let typeUpper = playable.streamType.uppercased()
+                if mode == .automatic {
+                    if Self.replaySource(for: playable) != nil { return [playable] }
+                    continue
+                }
+                if mode == .diagnostic {
+                    if !candidates.contains(where: { $0.streamType == playable.streamType && $0.drmType == playable.drmType && $0.streamURL.pathExtension == ext }) {
+                        candidates.append(playable)
+                    }
+                    continue
+                }
                 if ext == "m3u8" || pathLower.contains(".m3u8") || (typeUpper.contains("HLS") && ext != "mpd") {
-                    return playable
+                    return [playable]
                 }
                 receivedWebStream = true
             } catch let authErr as PlaybackError {
@@ -273,6 +336,7 @@ public actor F1TVCatalogClient {
             }
         }
 
+        if !candidates.isEmpty { return candidates }
         if receivedWebStream {
             dashOnlyContentIDs.insert(cacheKey)
             throw PlaybackError.webPlaybackRequired
@@ -299,7 +363,7 @@ public actor F1TVCatalogClient {
             }
             let title = (entry["title"] as? String) ?? "Channel \(channelId)"
             let type = (entry["type"] as? String) ?? "additional"
-            let rawNum = entry["racingNumber"] as? Int
+            let rawNum = entry["racingNumber"] as? Int ?? (entry["racingNumber"] as? String).flatMap(Int.init)
             let driverNumber = (rawNum ?? 0) > 0 ? rawNum : nil
             let first = (entry["driverFirstName"] as? String) ?? ""
             let last = (entry["driverLastName"] as? String) ?? ""
@@ -325,7 +389,7 @@ public actor F1TVCatalogClient {
               let streamURL = URL(string: urlString) else {
             return nil
         }
-        let streamType = (resultObj["streamType"] as? String) ?? "HLS"
+        let streamType = (resultObj["streamType"] as? String) ?? "unknown"
         let drmType = resultObj["drmType"] as? String
         let laURL = (resultObj["laURL"] as? String).flatMap(URL.init(string:))
         let drmToken = resultObj["drmToken"] as? String

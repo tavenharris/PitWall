@@ -161,7 +161,7 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
             let report = (try? result.get()) as? [String: Any]
             let success = report?["ok"] as? Bool ?? false
             let method = report?["method"] as? String ?? "script failed"
-            guard method != "superseded" else { return }
+            guard method != "superseded" else { completion(false); return }
             let delta = (report?["delta"] as? NSNumber)?.doubleValue ?? 0
             webPlaybackLog.notice("\(self.feedLabel, privacy: .public) skip \(seconds, privacy: .public)s via \(method, privacy: .public), measured \(delta, privacy: .public)s, confirmed \(success, privacy: .public)")
             self.pollActiveVideoElement()
@@ -186,7 +186,7 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
         """
         evaluateControlScript(script) { [weak self] found in
             if found {
-                self?.currentPlaybackTime = clampedSeconds
+                self?.pollActiveVideoElement()
             }
         }
     }

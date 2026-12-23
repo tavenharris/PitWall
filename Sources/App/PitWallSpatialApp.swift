@@ -32,19 +32,31 @@ struct PitWallSpatialApp: App {
         _syncCoordinator = State(initialValue: coordinator)
     }
 
+    private var hub: some View {
+        RaceHubSceneContainer(
+            store: store,
+            settings: settings,
+            syncCoordinator: syncCoordinator,
+            catalogClient: catalogClient
+        )
+        .task {
+            wireMasterTelemetrySync()
+            await prefetchPastSeasonsIfNeeded()
+        }
+    }
+
     var body: some Scene {
         // MARK: - Primary Race Hub Window (Opens Alone on Launch)
         Window("PitWall Race Hub", id: PitWallConstants.raceHubWindowID) {
-            RaceHubSceneContainer(
-                store: store,
-                settings: settings,
-                syncCoordinator: syncCoordinator,
-                catalogClient: catalogClient
-            )
-            .task {
-                wireMasterTelemetrySync()
-                await prefetchPastSeasonsIfNeeded()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-PitWallReplayProbe") {
+                ReplayProbeView()
+            } else {
+                hub
             }
+            #else
+            hub
+            #endif
         }
         .defaultLaunchBehavior(.presented)
         .defaultSize(width: 1080, height: 740)
@@ -76,6 +88,7 @@ struct PitWallSpatialApp: App {
             }
         }
         .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .windowStyle(.plain)
         .defaultSize(width: 832, height: 468)
 
@@ -90,6 +103,7 @@ struct PitWallSpatialApp: App {
             }
         }
         .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .windowStyle(.volumetric)
         .defaultSize(width: 1.25, height: 0.72, depth: 1.25, in: .meters)
 
@@ -108,6 +122,7 @@ struct PitWallSpatialApp: App {
             }
         }
         .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .windowStyle(.plain)
         .defaultSize(width: 500, height: 640)
 
@@ -148,6 +163,7 @@ struct PitWallSpatialApp: App {
             }
         }
         .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .windowStyle(.plain)
         .defaultSize(width: 832, height: 468)
 
@@ -156,6 +172,7 @@ struct PitWallSpatialApp: App {
             SettingsSceneContainer(store: store, settings: settings)
         }
         .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .defaultSize(width: 540, height: 620)
     }
 
