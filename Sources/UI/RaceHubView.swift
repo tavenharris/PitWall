@@ -28,7 +28,6 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     private let onOpenSettings: () -> Void
     private let isF1TVAuthenticated: Bool
     private let onSignInF1TV: (() -> Void)?
-    private let onCalibrateToLap: ((Int) -> String?)?
 
     @State private var selectedYear: Int = 2026
     @State private var hasUserChangedYear: Bool = false
@@ -38,7 +37,6 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     @State private var launchingSessionKey: Int?
     @State private var showingTimingTower = false
     @State private var syncFeedbackText: String?
-    @State private var matchLapNumber: Int = 1
 
     private static var availableYears: [Int] { [2026, 2025, 2024] }
 
@@ -53,8 +51,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
         onOpenOnboard: @escaping (DriverInfo) -> Void,
         onOpenSettings: @escaping () -> Void,
         isF1TVAuthenticated: Bool = false,
-        onSignInF1TV: (() -> Void)? = nil,
-        onCalibrateToLap: ((Int) -> String?)? = nil
+        onSignInF1TV: (() -> Void)? = nil
     ) {
         self.store = store
         self.syncCoordinator = syncCoordinator
@@ -67,7 +64,6 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
         self.onOpenSettings = onOpenSettings
         self.isF1TVAuthenticated = isF1TVAuthenticated
         self.onSignInF1TV = onSignInF1TV
-        self.onCalibrateToLap = onCalibrateToLap
     }
 
     private var filteredSessions: [SessionSummary] {
@@ -384,10 +380,6 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                 }
             }
 
-            if !session.isDemo, let onCalibrateToLap {
-                videoOffsetCalibrationRow(session: session, onCalibrateToLap: onCalibrateToLap)
-            }
-
             if !store.drivers.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("DRIVER ONBOARDS (SYNCED TO ACTIVE RACE)")
@@ -436,99 +428,6 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(PitWallPalette.drsOpenGreen.opacity(0.35), lineWidth: 1.0)
         )
-    }
-
-    // MARK: - Video Offset Calibration Row
-
-    private func videoOffsetCalibrationRow(
-        session: SessionSummary,
-        onCalibrateToLap: @escaping (Int) -> String?
-    ) -> some View {
-        let offset = syncCoordinator.videoToTelemetryOffset(for: session.sessionKey)
-        let absSec = Int(abs(offset).rounded())
-        let formattedOffset = String(
-            format: "%@%d:%02d",
-            offset >= 0 ? "+" : "−",
-            absSec / 60,
-            absSec % 60
-        )
-
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("INTRO OFFSET")
-                    .font(.system(size: 8.5, weight: .black, design: .rounded))
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
-                Text(absSec == 0 ? "0:00 (default)" : formattedOffset)
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(absSec == 0 ? .secondary : PitWallPalette.drsOpenGreen)
-            }
-
-            Divider().frame(height: 24)
-
-            Button {
-                syncFeedbackText = onCalibrateToLap(1)
-            } label: {
-                Label("Lights Out = Now", systemImage: "flag.fill")
-                    .font(.caption2.weight(.bold))
-            }
-            .buttonStyle(.bordered)
-            .hoverEffect(.highlight)
-
-            HStack(spacing: 4) {
-                Button { matchLapNumber = max(1, matchLapNumber - 1) } label: {
-                    Image(systemName: "minus").font(.caption2.weight(.bold))
-                }
-                .buttonStyle(.bordered)
-                .frame(minWidth: 30)
-
-                Text("LAP \(matchLapNumber)")
-                    .font(.caption2.weight(.black).monospacedDigit())
-                    .frame(minWidth: 50)
-
-                Button { matchLapNumber = min(max(store.timingSnapshot.totalLaps, 78), matchLapNumber + 1) } label: {
-                    Image(systemName: "plus").font(.caption2.weight(.bold))
-                }
-                .buttonStyle(.bordered)
-                .frame(minWidth: 30)
-
-                Button {
-                    syncFeedbackText = onCalibrateToLap(matchLapNumber)
-                } label: {
-                    Text("Match Lap")
-                        .font(.caption2.weight(.bold))
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(PitWallPalette.replayBlue)
-            }
-
-            Spacer()
-
-            HStack(spacing: 4) {
-                ForEach([-60.0, -10.0, 10.0, 60.0], id: \.self) { delta in
-                    Button {
-                        syncCoordinator.adjustActiveVideoOffset(by: delta)
-                    } label: {
-                        Text(delta > 0 ? "+\(Int(delta))s" : "\(Int(delta))s")
-                            .font(.caption2.weight(.bold).monospacedDigit())
-                    }
-                    .buttonStyle(.bordered)
-                }
-                if absSec != 0 {
-                    Button {
-                        syncCoordinator.setVideoToTelemetryOffset(0, for: session.sessionKey)
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption2.weight(.bold))
-                    }
-                    .buttonStyle(.bordered)
-                    .help("Reset intro offset to 0:00")
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: - Season & Filter Bar

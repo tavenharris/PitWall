@@ -54,3 +54,64 @@ func masterTelemetryTicks() {
     report(4851)
     #expect(ticks == [4850])
 }
+
+@Test("A failed drift correction does not create a six-second seek loop")
+func followerDriftSuppression() {
+    var control = FollowerDriftControl()
+    let start = Date()
+    func sample(_ seconds: Double, _ drift: Double, ready: Bool = true) -> Bool {
+        control.shouldSeek(drift: drift, ready: ready, at: start.addingTimeInterval(seconds))
+    }
+    #expect(!sample(0, 600))
+    #expect(!sample(0.5, 0))
+    #expect(!sample(1, 9))
+    #expect(!sample(2, 9, ready: false))
+    #expect(!sample(3, 9))
+    #expect(sample(4, 9))
+    #expect(!sample(4.5, 0))
+    for t in 5...50 {
+        #expect(!sample(Double(t), 9))
+    }
+    #expect(!sample(51, 0))
+    #expect(!sample(54, 0))
+    #expect(!sample(55, -8))
+    #expect(sample(56, -8))
+    control.recordCommandSeek(at: start.addingTimeInterval(57))
+    #expect(!sample(58, 9))
+    #expect(!sample(62, 9))
+    #expect(sample(63, 9))
+}
+
+@MainActor
+@Test("Paused scrubbing and Lights Out use the current race and require a World Feed signal")
+func pausedCalibration() throws {
+    let suite = UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let coordinator = PlaybackSyncCoordinator(defaults: defaults)
+    let start = Date()
+    coordinator.activeSession = SessionSummary(
+        sessionKey: 11420, meetingKey: 1300, sessionName: "Race", circuitKey: 152,
+        circuitShortName: "Vegas", countryName: "USA", location: "Las Vegas", year: 2026,
+        dateStart: start, dateEnd: start.addingTimeInterval(7200)
+    )
+    let lap = start.addingTimeInterval(226)
+    #expect(coordinator.calibrateActiveOffset(to: lap, sessionStartTime: start) == nil)
+    var times: [Double] = []
+    coordinator.onMasterSyncTelemetry = { _, elapsed, _ in times.append(elapsed) }
+    for time in [532.5, 533.25, 533.25] {
+        coordinator.publishMasterState(elapsedSeconds: time, isPlaying: false, wallClockTimestamp: nil,
+                                       currentURL: nil, hasActiveVideo: true)
+    }
+    #expect(times == [532.5, 533.25])
+    #expect(PlaybackSyncCommand.needsFollowerSeek(drift: -0.75, isPlaying: false))
+    #expect(!PlaybackSyncCommand.needsFollowerSeek(drift: -0.75, isPlaying: true))
+    #expect(!PlaybackSyncCommand.needsFollowerSeek(drift: 0.02, isPlaying: false))
+    #expect(coordinator.latestCommand?.targetElapsedSeconds == 533.25)
+    #expect(coordinator.calibrateActiveOffset(to: lap, sessionStartTime: start) == -307.25)
+    coordinator.adjustActiveVideoOffset(by: 1)
+    #expect(coordinator.activeVideoToTelemetryOffset == -306.25)
+    coordinator.clearMasterSignal()
+    #expect(coordinator.calibrateActiveOffset(to: lap, sessionStartTime: start) == nil)
+    #expect(coordinator.activeVideoToTelemetryOffset == -306.25)
+}

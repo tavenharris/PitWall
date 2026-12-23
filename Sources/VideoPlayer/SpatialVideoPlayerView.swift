@@ -48,7 +48,7 @@ public struct SpatialVideoPlayerView: View {
     @State private var hasPerformedInitialFollowerSnap: Bool = false
     @State private var onboardSwitchTask: Task<Void, Never>?
     @State private var hasAttemptedOnboardSwitch: Bool = false
-    @State private var lastAutoDriftSeekAt: Date = .distantPast
+    @State private var driftControl = FollowerDriftControl()
 
     public init(
         config: VideoFeedConfig,
@@ -72,7 +72,7 @@ public struct SpatialVideoPlayerView: View {
         let recommendedMode = VideoStreamURLClassifier.recommendedBackend(for: config)
         let shouldStartPlaceholder = config.isLocalFallback && config.url.isFileURL && !FileManager.default.fileExists(atPath: config.url.path)
 
-        _webBackend = State(initialValue: WebViewVideoBackend(initialMuted: config.isMuted))
+        _webBackend = State(initialValue: WebViewVideoBackend(initialMuted: config.isMuted, feedLabel: config.feedType.badgeText))
         _avBackend = State(initialValue: AVPlayerFallbackBackend(initialMuted: config.isMuted))
         _backendMode = State(initialValue: recommendedMode)
         _activeURL = State(initialValue: config.url)
@@ -119,6 +119,7 @@ public struct SpatialVideoPlayerView: View {
 
     private var isLoading: Bool {
         if showTestPatternPlaceholder { return false }
+        if isResolvingNativeStream { return true }
         switch backendMode {
         case .webView: return webBackend.isLoading
         case .avPlayer: return avBackend.isLoading
@@ -203,9 +204,7 @@ public struct SpatialVideoPlayerView: View {
         }
         .onAppear {
             if !showTestPatternPlaceholder {
-                if PlaybackSyncCoordinator.isDirectF1TVDetailURL(activeURL) && !forceWebViewFallback {
-                    Task { await attemptNativeF1TVStream(from: activeURL) }
-                } else if backendMode == .avPlayer && avBackend.currentURL == nil && VideoStreamURLClassifier.isDirectMediaURL(activeURL) {
+                if backendMode == .avPlayer && avBackend.currentURL == nil && VideoStreamURLClassifier.isDirectMediaURL(activeURL) {
                     sessionAnchorDate = Date()
                     avBackend.load(url: activeURL)
                 }
@@ -227,11 +226,12 @@ public struct SpatialVideoPlayerView: View {
             backendMode = .webView
             activeURL = pageURL
             webBackend.isMuted = isMuted
-            webBackend.load(url: pageURL)
-            showSyncToast("Using WebView fallback (DRM / codec)")
+            hasAttemptedOnboardSwitch = false
+            hasPerformedInitialFollowerSnap = false
+            showSyncToast("Native playback failed. Opening F1 TV.")
         }
         .onChange(of: webBackend.stateUpdateTick) { _, _ in
-            handleBackendStateTick()
+            if backendMode == .webView { handleBackendStateTick() }
         }
         .onChange(of: avBackend.currentPlaybackTime) { _, _ in
             if backendMode == .avPlayer {
@@ -277,18 +277,6 @@ public struct SpatialVideoPlayerView: View {
                 onLoadSampleHLS: { loadURL(VideoStreamURLClassifier.sampleHLSStreamURL, forceMode: .avPlayer) },
                 onEditURL: openURLEditor
             )
-        } else if isResolvingNativeStream {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.large)
-                Text("Loading direct native AVPlayer stream…")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(config.title)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if needsF1TVSignIn && !forceWebViewFallback {
             f1TVSignInPrompt
         } else {
@@ -356,7 +344,6 @@ public struct SpatialVideoPlayerView: View {
                         activeURL = pageURL
                     }
                     webBackend.isMuted = isMuted
-                    webBackend.load(url: activeURL)
                 } label: {
                     Label("Use WebView", systemImage: "globe")
                 }
@@ -412,7 +399,7 @@ public struct SpatialVideoPlayerView: View {
         HStack(spacing: 10) {
             ProgressView()
                 .controlSize(.small)
-            Text("Connecting to \(backendMode.displayName)…")
+            Text(isResolvingNativeStream ? "Checking for native HLS…" : "Connecting to \(backendMode.displayName)…")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
         }
@@ -568,7 +555,7 @@ public struct SpatialVideoPlayerView: View {
             Divider()
                 .frame(height: 22)
 
-            if VideoStreamURLClassifier.isDirectMediaURL(activeURL) || backendMode == .avPlayer {
+            if resolvedSourcePageURL != nil || VideoStreamURLClassifier.isDirectMediaURL(activeURL) || backendMode == .avPlayer {
                 Picker("Backend", selection: Binding(
                     get: { backendMode },
                     set: { switchBackend(to: $0) }
@@ -579,7 +566,8 @@ public struct SpatialVideoPlayerView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 112)
-                .help("Switch between WebView and AVPlayer backends")
+                .disabled(isResolvingNativeStream)
+                .help("Use F1 TV web playback or try native HLS playback")
             }
 
             Button {
@@ -778,6 +766,12 @@ public struct SpatialVideoPlayerView: View {
         }
 
         let currentMuted = isMuted
+        if newMode == .avPlayer, let page = resolvedSourcePageURL {
+            forceWebViewFallback = false
+            didAutoFallbackForError = false
+            Task { await attemptNativeF1TVStream(from: page) }
+            return
+        }
         // Pause the previous backend so audio never overlaps across modes.
         webBackend.pause()
         avBackend.pause()
@@ -786,7 +780,9 @@ public struct SpatialVideoPlayerView: View {
         switch newMode {
         case .webView:
             webBackend.isMuted = currentMuted
-            webBackend.load(url: activeURL)
+            if let page = resolvedSourcePageURL { activeURL = page }
+            hasAttemptedOnboardSwitch = false
+            hasPerformedInitialFollowerSnap = false
         case .avPlayer:
             avBackend.isMuted = currentMuted
             if VideoStreamURLClassifier.isDirectMediaURL(activeURL) {
@@ -812,15 +808,10 @@ public struct SpatialVideoPlayerView: View {
         showTestPatternPlaceholder = false
         sessionAnchorDate = Date()
 
-        // Prefer native AVPlayer automatically for F1 TV detail race URLs when signed in.
-        if forceMode == nil && !forceWebViewFallback && PlaybackSyncCoordinator.isDirectF1TVDetailURL(url) {
-            resolvedSourcePageURL = url
-            activeURL = url
-            hasPerformedInitialFollowerSnap = false
-            Task { await attemptNativeF1TVStream(from: url) }
-            return
-        }
-
+        // Race pages load once in WebKit. Direct media still uses AVPlayer.
+        hasAttemptedOnboardSwitch = false
+        hasPerformedInitialFollowerSnap = false
+        let reloadPage = backendMode == .webView && url == activeURL
         let targetMode = forceMode ?? (VideoStreamURLClassifier.isDirectMediaURL(url) ? .avPlayer : .webView)
         let currentMuted = isMuted
         resolvedSourcePageURL = PlaybackSyncCoordinator.isDirectF1TVDetailURL(url) ? url : nil
@@ -832,7 +823,7 @@ public struct SpatialVideoPlayerView: View {
         switch targetMode {
         case .webView:
             webBackend.isMuted = currentMuted
-            webBackend.load(url: url)
+            if reloadPage { webBackend.reload() }
         case .avPlayer:
             avBackend.isMuted = currentMuted
             avBackend.load(url: url)
@@ -845,16 +836,12 @@ public struct SpatialVideoPlayerView: View {
             forceWebViewFallback = true
             backendMode = .webView
             webBackend.isMuted = isMuted
-            webBackend.load(url: detailURL)
             return
         }
 
         resolvedSourcePageURL = detailURL
         isResolvingNativeStream = true
         needsF1TVSignIn = false
-        webBackend.pause()
-        avBackend.pause()
-
         let auth = F1TVSessionAuth.shared
         let hasSession = await auth.refreshFromWebCookies()
         guard hasSession, let token = auth.subscriptionToken else {
@@ -888,9 +875,12 @@ public struct SpatialVideoPlayerView: View {
                 "ascendontoken": token
             ]
             isResolvingNativeStream = false
+            guard activeURL == detailURL else { return }
+            let muted = isMuted
+            webBackend.pause()
             activeURL = playable.streamURL
             backendMode = .avPlayer
-            avBackend.isMuted = isMuted
+            avBackend.isMuted = muted
             avBackend.load(
                 url: playable.streamURL,
                 httpHeaders: headers,
@@ -905,15 +895,14 @@ public struct SpatialVideoPlayerView: View {
             auth.markUnauthorized()
             needsF1TVSignIn = true
             videoSyncLogger.warning("F1 TV ascendontoken unauthorized/expired; prompting re-login.")
+        } catch F1TVCatalogClient.PlaybackError.webPlaybackRequired {
+            isResolvingNativeStream = false
+            videoSyncLogger.notice("F1 TV returned no HLS for \(config.feedType.badgeText, privacy: .public)")
+            showSyncToast("No HLS stream available for AVPlayer. Staying on Web.")
         } catch {
             isResolvingNativeStream = false
-            forceWebViewFallback = true
-            backendMode = .webView
-            activeURL = detailURL
-            webBackend.isMuted = isMuted
-            webBackend.load(url: detailURL)
-            videoSyncLogger.warning("Direct HLS resolution failed (\(error.localizedDescription, privacy: .public)); falling back to WebView.")
-            showSyncToast("Using WebView fallback")
+            videoSyncLogger.warning("Native stream unavailable: \(error.localizedDescription, privacy: .private)")
+            showSyncToast("Native stream unavailable. Continuing web playback.")
         }
     }
 
@@ -955,14 +944,14 @@ public struct SpatialVideoPlayerView: View {
                 hasActiveVideo: hasVideo
             )
         } else if coordinator.autoSyncEnabled && coordinator.hasMasterSignal {
-            // Only auto-correct follower drift when significantly off (> 5.0s) and enforce a 6.0s cooldown
-            // so buffering WebKit onboard streams never enter a choppy repeated-seek loop.
             let now = Date()
-            guard now.timeIntervalSince(lastAutoDriftSeekAt) >= 6.0 else { return }
             let target = coordinator.estimatedMasterElapsed(at: now)
-            let hasVideo = (backendMode == .webView && webBackend.hasActiveVideoElement) || backendMode == .avPlayer
-            if hasVideo && abs(currentPlaybackTime - target) > 5.0 {
-                lastAutoDriftSeekAt = now
+            let ready = backendMode == .webView
+                ? webBackend.hasActiveVideoElement && !webBackend.isWaitingForVideo
+                : avBackend.isSeekable && !avBackend.isLoading
+            let drift = currentPlaybackTime - target
+            if driftControl.shouldSeek(drift: drift, ready: ready, at: now) {
+                videoSyncLogger.notice("Correcting sustained drift for \(config.feedType.badgeText, privacy: .public): \(drift, privacy: .public)s")
                 activeBackendAction { $0.seek(to: target) }
                 if coordinator.masterIsPlaying && !isPlaying {
                     activeBackendAction { $0.play() }
@@ -1011,7 +1000,12 @@ public struct SpatialVideoPlayerView: View {
         hasPerformedInitialFollowerSnap = true
         let target = coordinator.estimatedMasterElapsed()
         activeBackendAction { backend in
-            backend.seek(to: target)
+            if PlaybackSyncCommand.needsFollowerSeek(
+                drift: backend.currentPlaybackTime - target, isPlaying: coordinator.masterIsPlaying
+            ) {
+                driftControl.recordCommandSeek(at: Date())
+                backend.seek(to: target)
+            }
             if coordinator.masterIsPlaying {
                 backend.play()
             } else {
@@ -1027,7 +1021,10 @@ public struct SpatialVideoPlayerView: View {
 
         let target = max(0, command.targetElapsedSeconds)
         activeBackendAction { backend in
-            if abs(backend.currentPlaybackTime - target) > 1.0 {
+            if PlaybackSyncCommand.needsFollowerSeek(
+                drift: backend.currentPlaybackTime - target, isPlaying: command.isPlaying
+            ) {
+                driftControl.recordCommandSeek(at: Date())
                 backend.seek(to: target)
             }
             if command.isPlaying {

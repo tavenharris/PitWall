@@ -9,6 +9,11 @@ public struct PlaybackSyncCommand: Equatable, Sendable {
     public let wallClockTimestamp: Date?
     public let issuedAt: Date
 
+    /// A paused replay can be positioned precisely without interrupting moving video.
+    public static func needsFollowerSeek(drift: TimeInterval, isPlaying: Bool) -> Bool {
+        abs(drift) > (isPlaying ? 1 : 0.05)
+    }
+
     public init(
         generation: Int,
         targetElapsedSeconds: TimeInterval,
@@ -183,8 +188,19 @@ public final class PlaybackSyncCoordinator {
         defaults.set(videoOffsetsBySessionKey, forKey: StorageKeys.raceVideoOffsets)
         if activeSession?.sessionKey == sessionKey {
             activeVideoToTelemetryOffset = offsetSeconds
+            syncTelemetryToCurrentMaster()
         }
-        onMasterSyncTelemetry?(masterWallClockTimestamp, masterElapsedSeconds, masterIsPlaying)
+    }
+
+    public func syncTelemetryToCurrentMaster() {
+        guard hasMasterSignal else { return }
+        onMasterSyncTelemetry?(masterWallClockTimestamp, estimatedMasterElapsed(), masterIsPlaying)
+    }
+
+    public func clearMasterSignal() {
+        hasMasterSignal = false
+        masterIsPlaying = false
+        latestCommand = nil
     }
 
     public func adjustActiveVideoOffset(by deltaSeconds: TimeInterval) {
@@ -196,7 +212,8 @@ public final class PlaybackSyncCoordinator {
     /// Calibrates the saved offset so the current World Feed `videoElapsed` aligns directly to `targetTelemetryTime`.
     @discardableResult
     public func calibrateActiveOffset(to targetTelemetryTime: Date, sessionStartTime: Date) -> TimeInterval? {
-        guard let session = activeSession, !session.isDemo else { return nil }
+        guard let session = activeSession, !session.isDemo, hasMasterSignal,
+              !masterIsPlaying || Date().timeIntervalSince(masterLastUpdatedAt) < 2 else { return nil }
         let videoElapsed = estimatedMasterElapsed()
         let rawOffset = targetTelemetryTime.timeIntervalSince(sessionStartTime) - videoElapsed
         setVideoToTelemetryOffset(rawOffset, for: session.sessionKey)
@@ -249,7 +266,10 @@ public final class PlaybackSyncCoordinator {
             rememberVideoURL(currentURL, for: active.sessionKey)
         }
 
-        guard hasActiveVideo else { return }
+        guard hasActiveVideo else {
+            if hasMasterSignal { clearMasterSignal() }
+            return
+        }
 
         let safeElapsed = elapsedSeconds.isFinite ? max(0, elapsedSeconds) : 0
         let previousValid = hasMasterSignal
@@ -262,7 +282,8 @@ public final class PlaybackSyncCoordinator {
         }
 
         let playStateChanged = !previousValid || (isPlaying != lastReportedPlaying)
-        let seekDetected = previousValid && abs(safeElapsed - expectedElapsed) > 3.0
+        // Paused scrubbing has no continuous ticks to correct small seeks later.
+        let seekDetected = previousValid && abs(safeElapsed - expectedElapsed) > (isPlaying ? 3.0 : 0.05)
 
         masterElapsedSeconds = safeElapsed
         masterIsPlaying = isPlaying
@@ -292,13 +313,14 @@ public final class PlaybackSyncCoordinator {
     public func triggerManualSyncAll() -> PlaybackSyncCommand? {
         guard hasMasterSignal else { return nil }
         let now = Date()
+        let elapsed = estimatedMasterElapsed(at: now)
         let cmd = emitCommand(
-            elapsedSeconds: masterElapsedSeconds,
+            elapsedSeconds: elapsed,
             isPlaying: masterIsPlaying,
             wallClockTimestamp: masterWallClockTimestamp,
             now: now
         )
-        onMasterSyncTelemetry?(masterWallClockTimestamp, masterElapsedSeconds, masterIsPlaying)
+        onMasterSyncTelemetry?(masterWallClockTimestamp, elapsed, masterIsPlaying)
         return cmd
     }
 
@@ -327,5 +349,48 @@ public final class PlaybackSyncCoordinator {
         )
         latestCommand = command
         return command
+    }
+}
+
+/// Limit disruptive automatic seeks when a player cannot reach the requested time.
+/// Master commands and explicit sync actions are handled separately and always take priority.
+public struct FollowerDriftControl: Sendable {
+    private var lastSeek = Date.distantPast
+    private var driftStart: Date?
+    private var alignedStart: Date?
+    private var attemptedCorrection = false
+
+    public init() {}
+
+    public mutating func recordCommandSeek(at now: Date) {
+        lastSeek = now
+        driftStart = nil
+        alignedStart = nil
+        attemptedCorrection = false
+    }
+
+    public mutating func shouldSeek(drift: TimeInterval, ready: Bool, at now: Date) -> Bool {
+        guard ready, drift.isFinite else {
+            driftStart = nil
+            alignedStart = nil
+            return false
+        }
+        if abs(drift) <= 5 {
+            driftStart = nil
+            // A seek can briefly report its target even when the stream jumps back.
+            if alignedStart == nil { alignedStart = now }
+            if now.timeIntervalSince(alignedStart ?? now) >= 3 { attemptedCorrection = false }
+            return false
+        }
+        alignedStart = nil
+        guard !attemptedCorrection else { return false }
+        guard let start = driftStart else {
+            driftStart = now
+            return false
+        }
+        guard now.timeIntervalSince(start) >= 1, now.timeIntervalSince(lastSeek) >= 6 else { return false }
+        lastSeek = now
+        attemptedCorrection = true
+        return true
     }
 }

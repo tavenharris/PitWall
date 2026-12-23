@@ -85,6 +85,7 @@ public actor F1TVCatalogClient {
         case unauthorized
         case invalidURL
         case serverError(statusCode: Int, message: String?)
+        case webPlaybackRequired
         case missingStreamURL
 
         public var errorDescription: String? {
@@ -99,6 +100,8 @@ public actor F1TVCatalogClient {
                 } else {
                     "F1 TV returned HTTP \(code)."
                 }
+            case .webPlaybackRequired:
+                "This feed requires the F1 TV web player."
             case .missingStreamURL:
                 "F1 TV did not return a playable HLS stream URL."
             }
@@ -212,15 +215,12 @@ public actor F1TVCatalogClient {
         // Fail fast if this contentId already proved DASH-only (avoids ~5s probe delay on every onboard window).
         let cacheKey = normalizedPath
         if dashOnlyContentIDs.contains(cacheKey) {
-            throw PlaybackError.serverError(
-                statusCode: 415,
-                message: "F1 TV serves DASH (.mpd) for this feed; using WebView player."
-            )
+            throw PlaybackError.webPlaybackRequired
         }
 
         let profiles = ["BIG_SCREEN_HLS", "MOBILE_HLS", "TABLET_HLS", "WEB_HLS"]
         var lastError: Error?
-        var nonHLSPlayable: PlayableStream?
+        var receivedWebStream = false
 
         for profile in profiles {
             let fullPath = "/2.0/R/ENG/\(profile)/ALL/\(normalizedPath)"
@@ -264,7 +264,7 @@ public actor F1TVCatalogClient {
                 if ext == "m3u8" || pathLower.contains(".m3u8") || (typeUpper.contains("HLS") && ext != "mpd") {
                     return playable
                 }
-                nonHLSPlayable = playable
+                receivedWebStream = true
             } catch let authErr as PlaybackError {
                 if case .unauthorized = authErr { throw authErr }
                 lastError = authErr
@@ -273,12 +273,9 @@ public actor F1TVCatalogClient {
             }
         }
 
-        if let nonHLSPlayable {
+        if receivedWebStream {
             dashOnlyContentIDs.insert(cacheKey)
-            throw PlaybackError.serverError(
-                statusCode: 415,
-                message: "F1 TV returned \(nonHLSPlayable.streamType) (.\(nonHLSPlayable.streamURL.pathExtension)) instead of HLS .m3u8."
-            )
+            throw PlaybackError.webPlaybackRequired
         }
         throw lastError ?? PlaybackError.missingStreamURL
     }

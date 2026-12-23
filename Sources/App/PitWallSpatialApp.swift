@@ -3,6 +3,7 @@ import os
 import PitWallDataEngine
 import PitWallShared
 import SwiftUI
+import UIKit
 
 private let appLogger = Logger(subsystem: "com.pitwallspatial.app", category: "Lifecycle")
 
@@ -61,9 +62,14 @@ struct PitWallSpatialApp: App {
                 }
             )
             .id(syncCoordinator.activeRaceLoadGeneration)
-            .frame(minWidth: 560, minHeight: 340)
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .frame(minWidth: 560, minHeight: 315)
+            .background(VideoWindowGeometry())
             .onAppear { syncCoordinator.openCompanionIDs.insert(PitWallConstants.mainWorldFeedWindowID) }
-            .onDisappear { syncCoordinator.openCompanionIDs.remove(PitWallConstants.mainWorldFeedWindowID) }
+            .onDisappear {
+                syncCoordinator.openCompanionIDs.remove(PitWallConstants.mainWorldFeedWindowID)
+                syncCoordinator.clearMasterSignal()
+            }
             .task {
                 wireMasterTelemetrySync()
                 await prefetchPastSeasonsIfNeeded()
@@ -71,7 +77,7 @@ struct PitWallSpatialApp: App {
         }
         .defaultLaunchBehavior(.suppressed)
         .windowStyle(.plain)
-        .defaultSize(width: 820, height: 500)
+        .defaultSize(width: 832, height: 468)
 
         // MARK: - 3D Volumetric Tabletop Circuit
         Window("3D Track", id: PitWallConstants.volumetricWindowID) {
@@ -133,7 +139,9 @@ struct PitWallSpatialApp: App {
                     ContentUnavailableView("\(code) unavailable for this race", systemImage: "video.slash")
                 }
             }
-            .frame(minWidth: 560, minHeight: 340)
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .frame(minWidth: 560, minHeight: 315)
+            .background(VideoWindowGeometry())
             .task {
                 wireMasterTelemetrySync()
                 await prefetchPastSeasonsIfNeeded()
@@ -141,7 +149,7 @@ struct PitWallSpatialApp: App {
         }
         .defaultLaunchBehavior(.suppressed)
         .windowStyle(.plain)
-        .defaultSize(width: 820, height: 500)
+        .defaultSize(width: 832, height: 468)
 
         // MARK: - Settings Window
         Window("Settings", id: PitWallConstants.settingsWindowID) {
@@ -248,6 +256,13 @@ struct PitWallSpatialApp: App {
                 labelPrefix = "Synced Replay @"
             }
             let target = activeStore.syncClock.sessionStartTime.addingTimeInterval(clampedOffset)
+            if let isPlaying {
+                // Hold the clock at the boundary during the intro and after the last sample.
+                let shouldPlay = isPlaying && (isDemo || (adjustedSeconds >= 0 && adjustedSeconds < duration))
+                if activeStore.syncClock.isPlaying != shouldPlay {
+                    activeStore.syncClock.isPlaying = shouldPlay
+                }
+            }
             if correctingDrift && abs(target.timeIntervalSince(clock.currentPlaybackTime)) < 1 {
                 return "In sync"
             }
@@ -257,9 +272,6 @@ struct PitWallSpatialApp: App {
             }
             activeStore.setDelayOffset(0.0)
             activeStore.seek(to: target)
-            if let isPlaying {
-                activeStore.syncClock.isPlaying = isPlaying
-            }
             let totalSec = Int(clampedOffset)
             let formatted = totalSec >= 3600
                 ? String(format: "%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
@@ -320,21 +332,6 @@ private struct RaceHubSceneContainer: View {
             isF1TVAuthenticated: f1Auth.isAuthenticated,
             onSignInF1TV: {
                 showingLoginSheet = true
-            },
-            onCalibrateToLap: { lapNumber in
-                guard let lapStart = store.lapStartTimestamp(for: lapNumber) else {
-                    return "Lap \(lapNumber) timestamp unavailable"
-                }
-                guard let offset = syncCoordinator.calibrateActiveOffset(
-                    to: lapStart,
-                    sessionStartTime: store.syncClock.sessionStartTime
-                ) else {
-                    return "Start World Feed video first"
-                }
-                let absSec = Int(abs(offset).rounded())
-                let formatted = String(format: "%@%d:%02d", offset >= 0 ? "+" : "−", absSec / 60, absSec % 60)
-                appLogger.notice("Calibrated intro offset to Lap \(lapNumber): \(offset, format: .fixed(precision: 1))s")
-                return "Locked to Lap \(lapNumber) (\(formatted))"
             }
         )
         .sheet(isPresented: $showingLoginSheet) {
@@ -378,6 +375,10 @@ private struct RaceHubSceneContainer: View {
 
         openCompanions()
         await store.loadSession(session)
+        // The feed may have paused or sought while the timing data was downloading.
+        if store.selectedSession?.sessionKey == session.sessionKey, syncCoordinator.autoSyncEnabled {
+            syncCoordinator.syncTelemetryToCurrentMaster()
+        }
     }
 
     private func openCompanions() {
@@ -437,6 +438,14 @@ private struct TimingTowerContainer: View {
             )
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
+        }
+        .toolbar {
+            if let session = store.selectedSession, !session.isDemo {
+                ToolbarItem(placement: .topBarTrailing) {
+                    RaceTimingSyncControls(store: store, coordinator: syncCoordinator)
+                        .id(session.sessionKey)
+                }
+            }
         }
         .ornament(
             visibility: .visible,
@@ -519,5 +528,116 @@ private struct SettingsSceneContainer: View {
         SettingsView(store: store, settings: settings) {
             dismissWindow(id: PitWallConstants.settingsWindowID)
         }
+    }
+}
+
+/// Apply the restriction to the window containing this player, including restored windows.
+private struct VideoWindowGeometry: UIViewRepresentable {
+    final class Anchor: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window, let scene = window.windowScene else { return }
+            let width = max(window.bounds.width, 560)
+            let preferences = UIWindowScene.GeometryPreferences.Vision(
+                size: CGSize(width: width, height: width * 9 / 16),
+                minimumSize: CGSize(width: 560, height: 315),
+                resizingRestrictions: .uniform
+            )
+            scene.requestGeometryUpdate(preferences) { error in
+                appLogger.warning("Video window sizing failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: Anchor, context: Context) {}
+}
+
+private struct RaceTimingSyncControls: View {
+    let store: LiveTelemetryStore
+    let coordinator: PlaybackSyncCoordinator
+    @State private var showingOptions = false
+    @State private var lap = 1
+    @State private var feedback: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                match(1)
+            } label: {
+                Label("Lights Out", systemImage: "flag.fill")
+                    .labelStyle(.titleAndIcon)
+            }
+            .help("Align lap 1 with the current World Feed time")
+
+            Button {
+                showingOptions.toggle()
+            } label: {
+                Label("Adjust Sync", systemImage: "slider.horizontal.3")
+                    .labelStyle(.iconOnly)
+            }
+            .popover(isPresented: $showingOptions) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("World Feed Sync").font(.headline)
+                    Text(feedback ?? "Pause the World Feed at lights out or when the leader starts a lap.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Stepper("Lap \(lap)", value: $lap, in: 1...max(1, store.timingSnapshot.totalLaps))
+                        Button("Match Lap") { match(lap) }
+                    }
+                    Divider()
+                    HStack {
+                        Text("Timing offset")
+                        Spacer()
+                        Text(String(format: "%+.1f s", coordinator.activeVideoToTelemetryOffset))
+                            .monospacedDigit()
+                        Button {
+                            guard let key = store.selectedSession?.sessionKey else { return }
+                            coordinator.setVideoToTelemetryOffset(0, for: key)
+                            feedback = "Timing offset reset"
+                        } label: {
+                            Label("Reset offset", systemImage: "arrow.counterclockwise").labelStyle(.iconOnly)
+                        }
+                    }
+                    HStack {
+                        ForEach([-60, -10, -1, 1, 10, 60], id: \.self) { delta in
+                            Button(String(format: "%+d", delta)) {
+                                coordinator.adjustActiveVideoOffset(by: Double(delta))
+                                feedback = "Timing offset adjusted in seconds"
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                    Button("Sync All") {
+                        feedback = coordinator.triggerManualSyncAll() == nil
+                            ? "Start the World Feed first" : "Synced to the World Feed"
+                    }
+                }
+                .padding(22)
+                .frame(width: 430)
+            }
+        }
+    }
+
+    private func match(_ number: Int) {
+        guard let start = store.lapStartTimestamp(for: number) else {
+            feedback = "Lap \(number) has no recorded start time"
+            showingOptions = true
+            return
+        }
+        guard coordinator.calibrateActiveOffset(to: start, sessionStartTime: store.syncClock.sessionStartTime) != nil else {
+            feedback = "Start the World Feed first"
+            showingOptions = true
+            return
+        }
+        feedback = "Lap \(number) aligned to the World Feed"
+        showingOptions = true
     }
 }

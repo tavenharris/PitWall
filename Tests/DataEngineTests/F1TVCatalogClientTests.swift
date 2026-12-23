@@ -139,4 +139,23 @@ struct F1TVCatalogClientTests {
         #expect(play.drmType == "fairplay")
         #expect(play.drmToken == "tok_123")
     }
+
+    @Test("DASH is a web playback choice, not a fabricated HTTP error")
+    func dashUsesWebPlayback() async throws {
+        let (session, cleanup) = MockURLProtocol.makeSession { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let body = #"{"resultObj":{"url":"https://example.com/race.mpd","streamType":"SDR_HD_DASH"}}"#
+            return (response, Data(body.utf8))
+        }
+        defer { cleanup() }
+        let client = F1TVCatalogClient(session: session)
+        for _ in 0..<2 {
+            do {
+                _ = try await client.resolvePlayableStream(playbackPath: "CONTENT/123/PLAY", ascendonToken: "test")
+                Issue.record("DASH was routed to AVPlayer")
+            } catch F1TVCatalogClient.PlaybackError.webPlaybackRequired {
+                continue
+            }
+        }
+    }
 }

@@ -1,9 +1,12 @@
 import Foundation
 import Observation
+import os
 import PitWallShared
 import SwiftUI
 import UIKit
 import WebKit
+
+private let webPlaybackLog = Logger(subsystem: "com.pitwallspatial.app", category: "WebPlayback")
 
 /// `@Observable` WebKit backend driving HTML5 `<video>` playback inside a spatial `WKWebView`.
 ///
@@ -27,6 +30,10 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
     public private(set) var currentURL: URL?
     public private(set) var pageTitle: String?
     public private(set) var hasActiveVideoElement: Bool = false
+    public var isWaitingForVideo: Bool { waitReason != nil }
+    private var waitReason: String?
+    @ObservationIgnored private var pollInFlight = false
+    @ObservationIgnored private var lastQualitySample: (total: Int, dropped: Int)?
     public private(set) var videoDuration: TimeInterval?
     /// Incremented each time `pollActiveVideoElement` observes an active `<video>` or URL change.
     public private(set) var stateUpdateTick: Int = 0
@@ -46,7 +53,10 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
     @ObservationIgnored
     private let pollingBox = PollingTaskBox()
 
-    public init(initialMuted: Bool = false) {
+    private let feedLabel: String
+
+    public init(initialMuted: Bool = false, feedLabel: String = "Web") {
+        self.feedLabel = feedLabel
         self.isMuted = initialMuted
         self.userPreferredMuted = initialMuted
     }
@@ -74,6 +84,9 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
     func detach() {
         pollingBox.cancel()
         webView = nil
+        pollInFlight = false
+        waitReason = nil
+        lastQualitySample = nil
         hasActiveVideoElement = false
         hasEnforcedInitialMuteOnCurrentVideo = false
     }
@@ -144,12 +157,10 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
         (() => {
             const v = window.__pitWallFindActiveVideo ? window.__pitWallFindActiveVideo() : document.querySelector('video');
             if (!v) return false;
-            const target = \(String(format: "%.3f", clampedSeconds));
-            if (Number.isFinite(v.duration) && v.duration > 0) {
-                v.currentTime = Math.min(target, v.duration);
-            } else {
-                v.currentTime = target;
-            }
+            const elapsed = \(String(format: "%.3f", clampedSeconds));
+            const target = window.__pitWallMediaTarget ? window.__pitWallMediaTarget(v, elapsed) : elapsed;
+            if (target === null) return false;
+            v.currentTime = target;
             return true;
         })();
         """
@@ -297,10 +308,16 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
             appendStyle();
             document.addEventListener('DOMContentLoaded', appendStyle, { once: true });
 
+            // Avoid walking the entire document and shadow trees on every sync tick.
+            let selectedVideo = null;
+            let nextVideoScan = 0;
             window.__pitWallFindActiveVideo = () => {
+                const now = performance.now();
+                if (selectedVideo?.isConnected && !selectedVideo.ended &&
+                    !selectedVideo.paused && now < nextVideoScan) return selectedVideo;
                 const videos = window.__pitWallCollectElements ? window.__pitWallCollectElements('video') : Array.from(document.querySelectorAll('video'));
                 if (videos.length === 0) return null;
-                // Prefer the video with the longest valid duration (avoids latching onto short promos/loops or tiny hidden players).
+                // Prefer the visible player over hidden preload and ad elements.
                 const scored = videos.map(v => {
                     const r = v.getBoundingClientRect();
                     const area = r.width * r.height;
@@ -309,13 +326,15 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
                     return { v, dur, area, active };
                 });
                 scored.sort((a, b) => {
-                    if (Math.abs(a.dur - b.dur) > 60) return b.dur - a.dur;
                     if (a.area > 0 && b.area === 0) return -1;
                     if (b.area > 0 && a.area === 0) return 1;
+                    if (Math.abs(a.dur - b.dur) > 60) return b.dur - a.dur;
                     if (a.active !== b.active) return b.active - a.active;
                     return b.area - a.area;
                 });
-                return scored[0].v;
+                selectedVideo = scored[0].v;
+                nextVideoScan = now + 4000;
+                return selectedVideo;
             };
 
             window.__pitWallParseClockText = (raw) => {
@@ -347,6 +366,32 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
                 return null;
             };
 
+            // The displayed replay clock may use a different origin than video.currentTime.
+            // Retain the last offset through brief player-control redraws during scrubbing.
+            const clocks = new WeakMap();
+            const elapsedTime = (v, raw, ui) => {
+                const now = performance.now();
+                const previous = clocks.get(v);
+                if (ui !== null && (ui > raw + 5 || (previous && Math.abs(ui - raw) > 5))) {
+                    clocks.set(v, { offset: ui - raw, at: now });
+                    return ui;
+                }
+                if (ui === null && previous && now - previous.at <= 2000) {
+                    return Math.max(0, raw + previous.offset);
+                }
+                clocks.delete(v);
+                return raw;
+            };
+
+            window.__pitWallMediaTarget = (v, elapsed) => {
+                const raw = v.currentTime;
+                const display = elapsedTime(v, raw, window.__pitWallReadPlayerUITime());
+                const target = raw + (elapsed - display);
+                if (!Number.isFinite(target) || target < 0 ||
+                    (Number.isFinite(v.duration) && target > v.duration)) return null;
+                return target;
+            };
+
             window.__pitWallReadVideoState = () => {
                 const v = window.__pitWallFindActiveVideo();
                 if (!v) {
@@ -354,15 +399,20 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
                 }
                 const videoTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
                 const uiTime = window.__pitWallReadPlayerUITime ? window.__pitWallReadPlayerUITime() : null;
-                const bestTime = (uiTime !== null && uiTime > videoTime + 5) ? uiTime : videoTime;
+                const bestTime = elapsedTime(v, videoTime, uiTime);
                 let wallClockMs = null;
                 if (typeof v.getStartDate === 'function') {
                     const startDate = v.getStartDate();
                     if (startDate instanceof Date && Number.isFinite(startDate.getTime())) {
-                        wallClockMs = startDate.getTime() + (bestTime * 1000);
+                        wallClockMs = startDate.getTime() + (videoTime * 1000);
                     }
                 }
+                const quality = v.getVideoPlaybackQuality?.();
                 return {
+                    seeking: Boolean(v.seeking),
+                    buffering: Boolean(!v.seeking && !v.paused && v.readyState < 3),
+                    totalFrames: quality?.totalVideoFrames ?? null,
+                    droppedFrames: quality?.droppedVideoFrames ?? null,
                     found: true,
                     href: window.location.href,
                     currentTime: bestTime,
@@ -495,10 +545,18 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
     }
 
     private func pollActiveVideoElement() {
-        guard let webView else { return }
+        guard let webView, !pollInFlight else { return }
+        pollInFlight = true
         let script = "window.__pitWallReadVideoState ? window.__pitWallReadVideoState() : { found: false, href: window.location.href };"
-        webView.evaluateJavaScript(script) { [weak self] result, _ in
+        webView.evaluateJavaScript(script) { [weak self, weak webView] result, _ in
+            guard let webView, self?.webView === webView else { return }
+            self?.pollInFlight = false
             guard let dict = result as? [String: Any] else { return }
+            let seeking = dict["seeking"] as? Bool ?? false
+            let buffering = dict["buffering"] as? Bool ?? false
+            let reason: String? = seeking ? "seeking" : (buffering ? "buffering" : nil)
+            let total = (dict["totalFrames"] as? NSNumber)?.intValue
+            let dropped = (dict["droppedFrames"] as? NSNumber)?.intValue
             let found = (dict["found"] as? Bool) ?? false
             let hrefString = dict["href"] as? String
             let currentTime = (dict["currentTime"] as? NSNumber)?.doubleValue
@@ -508,7 +566,19 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
             let wallClockMs = (dict["wallClockMs"] as? NSNumber)?.doubleValue
 
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.webView === webView else { return }
+                if self.waitReason != reason {
+                    self.waitReason = reason
+                    webPlaybackLog.notice("\(self.feedLabel, privacy: .public) wait state: \(reason ?? "clear", privacy: .public)")
+                }
+                if let total, let dropped {
+                    if let last = self.lastQualitySample, total >= last.total + 600, dropped >= last.dropped {
+                        webPlaybackLog.notice("\(self.feedLabel, privacy: .public) Web video frames: \(total - last.total, privacy: .public), dropped: \(dropped - last.dropped, privacy: .public)")
+                        self.lastQualitySample = (total, dropped)
+                    } else if self.lastQualitySample == nil || total < (self.lastQualitySample?.total ?? 0) {
+                        self.lastQualitySample = (total, dropped)
+                    }
+                }
                 if let hrefString, let parsedURL = URL(string: hrefString), parsedURL != self.currentURL {
                     self.currentURL = parsedURL
                 }
