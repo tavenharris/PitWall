@@ -179,6 +179,7 @@ public extension TireCompound {
 public extension MiniSectorStatus {
     var color: Color {
         switch self {
+        case .completed: .white
         case .unknown: PitWallPalette.unknownSegment
         case .yellow: PitWallPalette.slowerYellow
         case .green: PitWallPalette.personalGreen
@@ -189,6 +190,7 @@ public extension MiniSectorStatus {
 
     var label: String {
         switch self {
+        case .completed: "Completed without a recorded color"
         case .unknown: "No Data"
         case .yellow: "Slower"
         case .green: "Personal Best"

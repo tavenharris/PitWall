@@ -325,6 +325,7 @@ public struct TireInfo: Codable, Hashable, Sendable {
 }
 
 public enum MiniSectorStatus: Int, Codable, Hashable, Sendable {
+    case completed = -1 // Local display state when a split has no recorded color.
     case unknown = 0
     case yellow = 2048
     case green = 2049

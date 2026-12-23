@@ -207,3 +207,52 @@ func raceCalibrationPersistence() throws {
     #expect(!restored.hasVideoCalibration(for: 3))
     #expect(restored.hasVideoCalibration(for: 1))
 }
+
+@Test("Missing first S1 color fills on schedule and resets on rewinds and new laps")
+func missingFirstMiniSector() {
+    let start = Date(timeIntervalSince1970: 1000)
+    let driver = DriverInfo(driverNumber: 1, acronym: "NOR", fullName: "", teamColorHex: "FFFFFF")
+    func lap(_ number: Int, _ codes: [Int?]) -> OpenF1Lap {
+        OpenF1Lap(driverNumber: 1, lapNumber: number,
+                  dateStart: start.addingTimeInterval(Double(number - 1) * 90),
+                  lapDuration: 90, durationSector1: 20, segmentsSector1: codes)
+    }
+    let laps = [lap(1, [nil, 2048, 2048, 2048, 2048]), lap(2, [2051, 2049]), lap(3, [nil, nil])]
+    func firstSector(_ elapsed: Double) -> [MiniSectorStatus] {
+        TimingSnapshotBuilder.build(
+            at: start.addingTimeInterval(elapsed), drivers: [driver], laps: laps, stints: [],
+            pitStops: [], raceControl: [], circuit: nil, ringBuffer: TelemetryRingBuffer()
+        ).miniSectors[1]?.first ?? []
+    }
+    #expect(firstSector(4) == [.completed, .unknown, .unknown, .unknown, .unknown])
+    #expect(firstSector(20) == [.completed, .yellow, .yellow, .yellow, .yellow])
+    #expect(firstSector(90) == [.unknown, .unknown])
+    #expect(firstSector(100) == [.purple, .unknown])
+    #expect(firstSector(200) == [.unknown, .unknown])
+    #expect(firstSector(3.99) == Array(repeating: .unknown, count: 5))
+}
+
+@Test("Unchanged S1 opening color survives consecutive laps, seeks and independent drivers")
+func firstMiniSectorDeltas() {
+    let start = Date(timeIntervalSince1970: 1000)
+    let drivers = [1, 81].map { DriverInfo(driverNumber: $0, acronym: "", fullName: "", teamColorHex: "FFFFFF") }
+    func lap(_ driver: Int, _ number: Int, _ code: Int?) -> OpenF1Lap {
+        OpenF1Lap(driverNumber: driver, lapNumber: number,
+                  dateStart: start.addingTimeInterval(Double(number - 1) * 90),
+                  lapDuration: 90, durationSector1: 20, segmentsSector1: [code, 2048])
+    }
+    let laps = [lap(1, 1, 2049), lap(81, 1, 2048), lap(1, 2, nil), lap(81, 2, nil),
+                lap(1, 3, nil), lap(1, 4, 2048), lap(1, 6, nil)]
+    func first(_ seconds: Double, _ driver: Int = 1) -> MiniSectorStatus? {
+        TimingSnapshotBuilder.build(
+            at: start.addingTimeInterval(seconds), drivers: drivers, laps: laps.reversed(),
+            stints: [], pitStops: [], raceControl: [], circuit: nil, ringBuffer: TelemetryRingBuffer()
+        ).miniSectors[driver]?.first?.first
+    }
+    #expect(first(280) == .yellow)
+    #expect(first(190) == .green)
+    #expect(first(180) == .unknown)
+    #expect(first(100) == .green)
+    #expect(first(100, 81) == .yellow)
+    #expect(first(460) == .completed)
+}

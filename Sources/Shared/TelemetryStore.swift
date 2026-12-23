@@ -98,6 +98,7 @@ public enum PitWallConstants {
     public static let demoCircuitKey = 7 // Spa-Francorchamps (iconic elevation for 3D tabletop!)
     public static let defaultF1TVURL = URL(string: "https://f1tv.formula1.com")!
     public static let raceHubWindowID = "pitwall-race-hub"
+    public static let cockpitWindowID = "pitwall-driver-cockpit"
     public static let volumetricWindowID = "pitwall-track-volume"
     public static let driverInspectorWindowID = "pitwall-driver-inspector"
     public static let graphsWindowID = "pitwall-race-graphs"

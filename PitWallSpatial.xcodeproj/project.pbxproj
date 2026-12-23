@@ -18,7 +18,9 @@
 		2AF5FF1012DC1124C805474E /* PitWallShared in Frameworks */ = {isa = PBXBuildFile; productRef = CE30FBA06AE9C92D06A9B5C8 /* PitWallShared */; };
 		2BEF52D05112E4F30AC28B74 /* TabletopTrackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED0285FC934AB81B71A25341 /* TabletopTrackView.swift */; };
 		2C24A5D6E4B4671A5FAB094B /* ChakraPetch-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0EBCCC1D0607F4453ADDED5F /* ChakraPetch-Bold.ttf */; };
+		2D9B6DB19C168B61A53E3E69 /* PitWallFormula.usdz in Resources */ = {isa = PBXBuildFile; fileRef = A51B1CCD8822AC8812426FC3 /* PitWallFormula.usdz */; };
 		397D61EEBAECE8BA7BC4DB9A /* SharedWebDataStoreProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40EA89C7F65BD0DEA35783DE /* SharedWebDataStoreProvider.swift */; };
+		3C5E16B7E6D50898B573F929 /* DriverCockpitVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFF5789EC6D1CB1E39BA16D9 /* DriverCockpitVolume.swift */; };
 		4F14E391EC33AD8720FBA55F /* SpatialVideoPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5369D135BB25665AC92C9887 /* SpatialVideoPlayerView.swift */; };
 		55F6CC178894A4A04CF95E9C /* UIHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC79387758ED3CDB47B87846 /* UIHelpers.swift */; };
 		67D39EA9A8007837FA6221B9 /* TeamLogos.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C1D6C76BAA63BB1C10225A4A /* TeamLogos.xcassets */; };
@@ -31,6 +33,7 @@
 		9710BF46ABB4952BB407024B /* ReplayProbeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4292ED639F5873639BE434 /* ReplayProbeView.swift */; };
 		98F7ABF8CB841D8C998C2CF8 /* SampleRaceData.json in Resources */ = {isa = PBXBuildFile; fileRef = D36ED98A27DCCA118448D57D /* SampleRaceData.json */; };
 		998CF8CA9F7387C363759D7B /* TimingTowerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA496DEF2AF552C992749F3 /* TimingTowerView.swift */; };
+		A8C37A54AA6347AC71DC3B46 /* PitWallFormula.md in Resources */ = {isa = PBXBuildFile; fileRef = C99508F6F859BC8E9E6C734C /* PitWallFormula.md */; };
 		AF42DC11B777B81F01948F47 /* PitWallSpatialApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 866DA785250489B816A58282 /* PitWallSpatialApp.swift */; };
 		C3D8105CA291BD6AD849C573 /* Shaka-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = E0A29FC96E3AC61AC5C79357 /* Shaka-LICENSE.txt */; };
 		C640F9CACBBA05C4BB1BB185 /* RaceGraphsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BED57AA262E9580316723E2 /* RaceGraphsView.swift */; };
@@ -68,11 +71,14 @@
 		9BC6A01A9089EAA03AB30873 /* F1TVSessionAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = F1TVSessionAuth.swift; sourceTree = "<group>"; };
 		9C4292ED639F5873639BE434 /* ReplayProbeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplayProbeView.swift; sourceTree = "<group>"; };
 		9DA496DEF2AF552C992749F3 /* TimingTowerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimingTowerView.swift; sourceTree = "<group>"; };
+		A51B1CCD8822AC8812426FC3 /* PitWallFormula.usdz */ = {isa = PBXFileReference; lastKnownFileType = file.usdz; path = PitWallFormula.usdz; sourceTree = "<group>"; };
 		B351E1AC6FC0F5B24234BA58 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		B406F01FF85E23761CD2C425 /* ChakraPetch-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "ChakraPetch-OFL.txt"; sourceTree = "<group>"; };
 		B44C34C3C2ED06DB83F72F04 /* shaka-player.compiled.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "shaka-player.compiled.js"; sourceTree = "<group>"; };
 		BAD92EC3EAD56A8CA6B7821A /* F1WebViewWrapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = F1WebViewWrapper.swift; sourceTree = "<group>"; };
+		BFF5789EC6D1CB1E39BA16D9 /* DriverCockpitVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverCockpitVolume.swift; sourceTree = "<group>"; };
 		C1D6C76BAA63BB1C10225A4A /* TeamLogos.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TeamLogos.xcassets; sourceTree = "<group>"; };
+		C99508F6F859BC8E9E6C734C /* PitWallFormula.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = PitWallFormula.md; sourceTree = "<group>"; };
 		D36ED98A27DCCA118448D57D /* SampleRaceData.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = SampleRaceData.json; sourceTree = "<group>"; };
 		E0A29FC96E3AC61AC5C79357 /* Shaka-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Shaka-LICENSE.txt"; sourceTree = "<group>"; };
 		ED0285FC934AB81B71A25341 /* TabletopTrackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabletopTrackView.swift; sourceTree = "<group>"; };
@@ -99,6 +105,7 @@
 			children = (
 				FD7289F94D09CC006D86125B /* CarMarkerEntity.swift */,
 				1926A600F998025355A66745 /* CarTelemetrySystem.swift */,
+				BFF5789EC6D1CB1E39BA16D9 /* DriverCockpitVolume.swift */,
 				6C35E7ED6E41288E28625463 /* SpatialTrackHelpers.swift */,
 				ED0285FC934AB81B71A25341 /* TabletopTrackView.swift */,
 				7E055866F1FC04B7D2FAE9B1 /* TrackMeshBuilder.swift */,
@@ -190,6 +197,8 @@
 				1C91CA3070589DC9D09E3050 /* ChakraPetch-BoldItalic.ttf */,
 				B406F01FF85E23761CD2C425 /* ChakraPetch-OFL.txt */,
 				788A63F5BF938F4616E8CA65 /* ChakraPetch-SemiBold.ttf */,
+				C99508F6F859BC8E9E6C734C /* PitWallFormula.md */,
+				A51B1CCD8822AC8812426FC3 /* PitWallFormula.usdz */,
 				4A08DCA3EA5C1E3FDEFA313F /* PitWallReplay.js */,
 				D36ED98A27DCCA118448D57D /* SampleRaceData.json */,
 				E0A29FC96E3AC61AC5C79357 /* Shaka-LICENSE.txt */,
@@ -268,6 +277,8 @@
 				F4021C6F374DBF867FE93D37 /* ChakraPetch-BoldItalic.ttf in Resources */,
 				25BDACCFF8E22297894165F0 /* ChakraPetch-OFL.txt in Resources */,
 				8B99EAE821501AF2AC7220DE /* ChakraPetch-SemiBold.ttf in Resources */,
+				A8C37A54AA6347AC71DC3B46 /* PitWallFormula.md in Resources */,
+				2D9B6DB19C168B61A53E3E69 /* PitWallFormula.usdz in Resources */,
 				F5D0354D819963EA92D30EFB /* PitWallReplay.js in Resources */,
 				98F7ABF8CB841D8C998C2CF8 /* SampleRaceData.json in Resources */,
 				C3D8105CA291BD6AD849C573 /* Shaka-LICENSE.txt in Resources */,
@@ -286,6 +297,7 @@
 				0988BA8F86D8A67277EFB5FB /* AVPlayerFallbackBackend.swift in Sources */,
 				0E87DF92FBDA62B9C5FF75F6 /* CarMarkerEntity.swift in Sources */,
 				8802FD2C39B1E7747DF22953 /* CarTelemetrySystem.swift in Sources */,
+				3C5E16B7E6D50898B573F929 /* DriverCockpitVolume.swift in Sources */,
 				E33D5EA0772AA133A05C93CD /* DriverTelemetryInspectorView.swift in Sources */,
 				965E977833AD1983A87BE8F1 /* F1TVSessionAuth.swift in Sources */,
 				FD8E8519C1A2D642DEB4ECA2 /* F1WebViewWrapper.swift in Sources */,

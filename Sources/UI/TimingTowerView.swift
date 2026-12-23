@@ -398,6 +398,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
             legendItem(color: PitWallPalette.personalGreen, text: "PB")
             legendItem(color: PitWallPalette.fastestPurple, text: "FASTEST")
             legendItem(color: PitWallPalette.pitCyan, text: "PIT")
+            legendItem(color: MiniSectorStatus.completed.color, text: "UNRATED")
             Spacer()
             Text("\(orderedEntries.count) CARS")
                 .font(.race(10))

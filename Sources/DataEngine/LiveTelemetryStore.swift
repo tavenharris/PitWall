@@ -16,6 +16,7 @@ private let dataEngineLogger = Logger(subsystem: "com.pitwallspatial.app", categ
 @MainActor
 @Observable
 public final class LiveTelemetryStore: TelemetryStore {
+    @ObservationIgnored public var tabletopYaw: Float = 0
     public var circuit: CircuitLayout?
     public var drivers: [DriverInfo] = []
     public var selectedDriverNumber: Int?
@@ -170,6 +171,14 @@ public final class LiveTelemetryStore: TelemetryStore {
 
     public func latestFrame(for driverNumber: Int, at timestamp: Date) -> TelemetryFrame? {
         ringBuffer.frame(for: driverNumber, at: timestamp)
+    }
+
+    public func cockpitMotion(for driver: Int, at time: Date) -> CockpitMotion {
+        let samples = ringBuffer.frames(for: driver, from: time.addingTimeInterval(-4), to: time)
+        let points = [-0.8, -0.4, 0.0].compactMap {
+            ringBuffer.interpolatedPosition(for: driver, at: time.addingTimeInterval($0))
+        }
+        return CockpitMotion(samples: samples, points: points, at: time, rotationDegrees: circuit?.rotation ?? 0)
     }
 
     public func driver(for driverNumber: Int) -> DriverInfo? {

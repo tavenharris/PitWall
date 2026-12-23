@@ -245,8 +245,11 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
 
     @State private var controller = TabletopSceneController()
 
-    public init(store: Store, onSelectDriver: ((Int?) -> Void)? = nil) {
+    private let onYaw: (Float) -> Void
+
+    public init(store: Store, onYaw: @escaping (Float) -> Void = { _ in }, onSelectDriver: ((Int?) -> Void)? = nil) {
         self.store = store
+        self.onYaw = onYaw
         self.onSelectDriver = onSelectDriver
     }
 
@@ -308,6 +311,7 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
             controller.syncFlagsIfNeeded(snapshot: store.timingSnapshot)
             controller.syncSelectionIfNeeded(selectedDriverNumber: store.selectedDriverNumber)
         }
+        .onAppear { onYaw(controller.committedYaw) }
         .gesture(carSelectionTapGesture)
         .simultaneousGesture(tabletopManipulationGesture)
         .task {
@@ -362,10 +366,12 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
                     TabletopSceneController.minPitch,
                     TabletopSceneController.maxPitch
                 )
+                onYaw(yaw)
                 controller.applyTransform(yaw: yaw, pitch: pitch, scale: controller.committedScale)
             }
             .onEnded { value in
                 controller.committedYaw += Float(value.translation.width) * 0.0085
+                onYaw(controller.committedYaw)
                 controller.committedPitch = SpatialMath.clamp(
                     controller.committedPitch + Float(value.translation.height) * 0.0065,
                     TabletopSceneController.minPitch,

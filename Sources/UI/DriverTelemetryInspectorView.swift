@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor
 public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
+    @Environment(\.openWindow) private var openWindow
     private let store: Store
     private let onOpenOnboard: ((DriverInfo) -> Void)?
 
@@ -261,6 +262,19 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                 .accessibilityLabel("Next driver")
 
                 Spacer(minLength: 8)
+
+                Button {
+                    openWindow(id: PitWallConstants.cockpitWindowID)
+                } label: {
+                    Label("3D Car", systemImage: "cube")
+                        .font(.race(13))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(PitWallPalette.cardFill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("Open 3D driver cockpit")
 
                 Button {
                     onOpenOnboard?(driver)

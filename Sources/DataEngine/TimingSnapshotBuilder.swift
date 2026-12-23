@@ -55,15 +55,34 @@ public enum TimingSnapshotBuilder: Sendable {
     // OpenF1 supplies ordered colors but no individual segment crossing times.
     // Recompute from the replay clock so rewinding also hides future segments.
     private static func visibleMiniSectors(
-        lap: OpenF1Lap?, at timestamp: Date, estimatedLapSeconds: Double
+        driverLaps: [OpenF1Lap], at timestamp: Date, estimatedLapSeconds: Double
     ) -> [[MiniSectorStatus]] {
-        guard let lap, let start = lap.dateStart else { return [[], [], []] }
+        guard let lap = driverLaps.last, let start = lap.dateStart else { return [[], [], []] }
         let elapsed = timestamp.timeIntervalSince(start)
         let splits = [lap.durationSector1, lap.durationSector2, lap.durationSector3]
         let known = splits.compactMap { $0 }.filter { $0 > 0 && $0.isFinite }
         let remaining = (lap.lapDuration ?? estimatedLapSeconds) - known.reduce(0, +)
         let fallback = remaining > 0 ? remaining / Double(max(1, 3 - known.count)) : estimatedLapSeconds / 3
         var sectors = lap.decodedMiniSectors
+        // F1 sends status changes. At the lap reset S1[0] can keep its value
+        // while the remaining segments reset to zero. Only bridge consecutive
+        // laps for this driver, and still hide the color until the split is due.
+        if let first = lap.segmentsSector1, !first.isEmpty, first[0] == nil,
+           sectors[0].dropFirst().contains(where: { $0 != .unknown }) {
+            sectors[0][0] = .completed
+            var expectedLap = lap.lapNumber - 1
+            for prior in driverLaps.dropLast().reversed() {
+                guard prior.lapNumber == expectedLap, prior.sessionKey == lap.sessionKey,
+                      let codes = prior.segmentsSector1, codes.count == first.count else { break }
+                if let code = codes[0] {
+                    let status = MiniSectorStatus.from(segmentCode: code)
+                    if status != .unknown { sectors[0][0] = status }
+                    break
+                }
+                guard codes.dropFirst().contains(where: { ($0 ?? 0) > 0 }) else { break }
+                expectedLap -= 1
+            }
+        }
         var sectorStart = 0.0
         for index in sectors.indices {
             let split = splits[index] ?? 0
@@ -219,7 +238,7 @@ public enum TimingSnapshotBuilder: Sendable {
             )
 
             miniSectorsByDriver[driverNumber] = visibleMiniSectors(
-                lap: activeLap, at: timestamp, estimatedLapSeconds: estimatedLapSeconds
+                driverLaps: driverLaps, at: timestamp, estimatedLapSeconds: estimatedLapSeconds
             )
 
             // Active tire compound & lap age.

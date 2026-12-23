@@ -97,6 +97,15 @@ struct PitWallSpatialApp: App {
         .windowStyle(.volumetric)
         .defaultSize(width: 0.92, height: 0.65, depth: 0.92, in: .meters)
 
+        Window("Driver Cockpit", id: PitWallConstants.cockpitWindowID) {
+            DriverCockpitVolume(store: store, coordinator: syncCoordinator)
+                .task { wireMasterTelemetrySync() }
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .windowStyle(.volumetric)
+        .defaultSize(width: 0.32, height: 0.14, depth: 0.32, in: .meters)
+
         // MARK: - Selected Driver Telemetry Inspector
         Window("Driver Telemetry", id: PitWallConstants.driverInspectorWindowID) {
             DriverInspectorSceneContainer(
@@ -418,7 +427,7 @@ private struct TabletopSceneContainer: View {
     @State private var showingGraphPicker = false
 
     var body: some View {
-        TabletopTrackView(store: store) { tappedDriver in
+        TabletopTrackView(store: store, onYaw: { store.tabletopYaw = $0 }) { tappedDriver in
             if tappedDriver != nil {
                 openWindow(id: PitWallConstants.driverInspectorWindowID)
             }

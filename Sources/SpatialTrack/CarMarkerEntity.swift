@@ -274,7 +274,7 @@ public final class CarMarkerEntity: Entity {
     }
 
     /// Generates a cached tapered aerodynamic F1 fuselage loft along `-Z` (nose) to `+Z` (rear).
-    private static func makeMonocoqueMesh() -> MeshResource {
+    static func makeMonocoqueMesh() -> MeshResource {
         if let cached = sharedMonocoqueMesh {
             return cached
         }
