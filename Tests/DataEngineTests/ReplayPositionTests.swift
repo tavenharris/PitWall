@@ -174,3 +174,36 @@ func replayMiniSectors() {
     #expect(bars(100)[0] == [.green, .unknown])
     #expect(bars(75)[2] == [.purple, .unknown])
 }
+
+@MainActor
+@Test("Lights Out restores each race independently, including an exact zero offset")
+func raceCalibrationPersistence() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let url = try #require(URL(string: "https://example.com/replay"))
+    func race(_ key: Int) -> SessionSummary {
+        SessionSummary(sessionKey: key, meetingKey: key, sessionName: "Race", circuitKey: key,
+                       circuitShortName: "Test", countryName: "Test", location: "Test", year: 2026,
+                       dateStart: start, dateEnd: start.addingTimeInterval(7200))
+    }
+    let coordinator = PlaybackSyncCoordinator(defaults: defaults)
+    for (key, time) in [(1, 507.687), (2, 507.662), (3, 200.0)] {
+        coordinator.activateRace(race(key), videoURL: url, isDirectVideoURL: false)
+        #expect(!coordinator.hasMasterSignal)
+        coordinator.publishMasterState(elapsedSeconds: time, isPlaying: false, wallClockTimestamp: nil,
+                                       currentURL: nil, hasActiveVideo: true)
+        #expect(coordinator.calibrateActiveOffset(to: start.addingTimeInterval(200),
+                                                  sessionStartTime: start) == 200 - time)
+    }
+    let restored = PlaybackSyncCoordinator(defaults: defaults)
+    for (key, time) in [(2, 507.662), (1, 507.687), (3, 200.0)] {
+        restored.activateRace(race(key), videoURL: url, isDirectVideoURL: false)
+        #expect(restored.hasVideoCalibration(for: key))
+        #expect(restored.activeVideoToTelemetryOffset == 200 - time)
+    }
+    restored.resetVideoToTelemetryOffset(for: 3)
+    #expect(!restored.hasVideoCalibration(for: 3))
+    #expect(restored.hasVideoCalibration(for: 1))
+}

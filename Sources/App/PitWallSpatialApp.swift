@@ -19,17 +19,9 @@ struct PitWallSpatialApp: App {
     @MainActor
     init() {
         let initialSettings = AppSettingsStore()
-        let liveStore = LiveTelemetryStore()
-        let coordinator = PlaybackSyncCoordinator(defaultURL: initialSettings.resolvedF1TVURL)
-
-        // Synchronously load the bundled Spa-Francorchamps demo before ANY scene renders so
-        // drivers, circuit geometry, and replay telemetry are immediately available everywhere.
-        Self.loadBundledDemo(into: liveStore)
-        coordinator.activeSession = liveStore.selectedSession
-
-        _store = State(initialValue: liveStore)
+        _store = State(initialValue: LiveTelemetryStore())
         _settings = State(initialValue: initialSettings)
-        _syncCoordinator = State(initialValue: coordinator)
+        _syncCoordinator = State(initialValue: PlaybackSyncCoordinator(defaultURL: initialSettings.resolvedF1TVURL))
     }
 
     private var hub: some View {
@@ -62,7 +54,7 @@ struct PitWallSpatialApp: App {
         .defaultSize(width: 1080, height: 740)
 
         // MARK: - OS-Enforced Singleton World Feed Window (Master Clock)
-        Window("F1 TV — World Feed", id: PitWallConstants.mainWorldFeedWindowID) {
+        Window("F1 TV — Main Feed", id: PitWallConstants.mainWorldFeedWindowID) {
             SpatialVideoPlayerView(
                 config: .mainBroadcast(url: syncCoordinator.activeRaceVideoURL),
                 drivers: store.drivers,
@@ -197,27 +189,6 @@ struct PitWallSpatialApp: App {
     }
 
     // MARK: - Shared Bootstrap & Master Sync
-
-    @MainActor
-    private static func loadBundledDemo(into store: LiveTelemetryStore) {
-        guard store.circuit == nil else { return }
-        guard let url = Bundle.main.url(forResource: "SampleRaceData", withExtension: "json") else {
-            appLogger.error("Bundled SampleRaceData.json resource not found in app bundle.")
-            store.errorMessage = "Bundled SampleRaceData.json resource not found."
-            return
-        }
-        do {
-            try store.loadBundledDemo(from: url)
-            if store.selectedDriverNumber == nil,
-               let leaderNumber = store.timingSnapshot.positions.first?.driverNumber ?? store.drivers.first?.driverNumber {
-                store.selectDriver(leaderNumber)
-            }
-            appLogger.notice("Loaded bundled Spa demo: \(store.drivers.count, privacy: .public) drivers.")
-        } catch {
-            appLogger.error("Failed to decode SampleRaceData.json: \(error.localizedDescription, privacy: .public)")
-            store.errorMessage = "Failed to load bundled demo data: \(error.localizedDescription)"
-        }
-    }
 
     @MainActor
     private func wireMasterTelemetrySync() {
@@ -504,7 +475,7 @@ private struct TimingTowerContainer: View {
                 Button {
                     openWindow(id: PitWallConstants.mainWorldFeedWindowID)
                 } label: {
-                    Label("World Feed", systemImage: "tv")
+                    Label("Main Feed", systemImage: "tv")
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
@@ -715,16 +686,28 @@ private struct RaceTimingSyncControls: View {
     @State private var showingOptions = false
     @State private var lap = 1
     @State private var feedback: String?
+    @State private var confirmation: UUID?
+
+    private var offsetText: String {
+        String(format: "%+.3f s", coordinator.activeVideoToTelemetryOffset)
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             Button {
-                match(1)
+                match(1, lightsOut: true)
             } label: {
-                Label("Lights Out", systemImage: "flag.fill")
+                Label(confirmation == nil ? "Lights Out" : "Saved",
+                      systemImage: confirmation == nil ? "flag.fill" : "checkmark.circle.fill")
                     .labelStyle(.titleAndIcon)
             }
-            .help("Align lap 1 with the current World Feed time")
+            .tint(confirmation == nil ? nil : Color.green)
+            .help("Align lap 1 with the current Main Feed time")
+            .task(id: confirmation) {
+                guard let current = confirmation else { return }
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled, confirmation == current { confirmation = nil }
+            }
 
             Button {
                 showingOptions.toggle()
@@ -734,8 +717,12 @@ private struct RaceTimingSyncControls: View {
             }
             .popover(isPresented: $showingOptions) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("World Feed Sync").font(.headline)
-                    Text(feedback ?? "Pause the World Feed at lights out or when the leader starts a lap.")
+                    Text("Main Feed Sync").font(.headline)
+                    if let race = store.selectedSession {
+                        Text("\(String(race.year)) · \(race.circuitShortName) · \(race.sessionName)")
+                            .font(.subheadline.bold())
+                    }
+                    Text(feedback ?? "Pause the Main Feed at lights out or when the leader starts a lap.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -747,11 +734,12 @@ private struct RaceTimingSyncControls: View {
                     HStack {
                         Text("Timing offset")
                         Spacer()
-                        Text(String(format: "%+.1f s", coordinator.activeVideoToTelemetryOffset))
+                        Text(offsetText)
                             .monospacedDigit()
                         Button {
                             guard let key = store.selectedSession?.sessionKey else { return }
-                            coordinator.setVideoToTelemetryOffset(0, for: key)
+                            confirmation = nil
+                            coordinator.resetVideoToTelemetryOffset(for: key)
                             feedback = "Timing offset reset"
                         } label: {
                             Label("Reset offset", systemImage: "arrow.counterclockwise").labelStyle(.iconOnly)
@@ -760,6 +748,7 @@ private struct RaceTimingSyncControls: View {
                     HStack {
                         ForEach([-60, -10, -1, 1, 10, 60], id: \.self) { delta in
                             Button(String(format: "%+d", delta)) {
+                                confirmation = nil
                                 coordinator.adjustActiveVideoOffset(by: Double(delta))
                                 feedback = "Timing offset adjusted in seconds"
                             }
@@ -768,7 +757,7 @@ private struct RaceTimingSyncControls: View {
                     }
                     Button("Sync All") {
                         feedback = coordinator.triggerManualSyncAll() == nil
-                            ? "Start the World Feed first" : "Synced to the World Feed"
+                            ? "Start the Main Feed first" : "Synced to the Main Feed"
                     }
                 }
                 .padding(22)
@@ -777,18 +766,25 @@ private struct RaceTimingSyncControls: View {
         }
     }
 
-    private func match(_ number: Int) {
+    private func match(_ number: Int, lightsOut: Bool = false) {
+        confirmation = nil
+        guard let key = store.selectedSession?.sessionKey, key == coordinator.activeSession?.sessionKey,
+              store.syncClock.playbackMode == .replay(sessionKey: key) else {
+            feedback = "Wait for this race to finish loading"
+            showingOptions = true
+            return
+        }
         guard let start = store.lapStartTimestamp(for: number) else {
             feedback = "Lap \(number) has no recorded start time"
             showingOptions = true
             return
         }
         guard coordinator.calibrateActiveOffset(to: start, sessionStartTime: store.syncClock.sessionStartTime) != nil else {
-            feedback = "Start the World Feed first"
+            feedback = "Start the Main Feed first"
             showingOptions = true
             return
         }
-        feedback = "Lap \(number) aligned to the World Feed"
-        showingOptions = true
+        feedback = "Lap \(number) aligned to the Main Feed"
+        if lightsOut { confirmation = UUID() }
     }
 }

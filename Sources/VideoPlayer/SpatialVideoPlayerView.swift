@@ -623,7 +623,7 @@ public struct SpatialVideoPlayerView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(accentColor)
-            .help(isMasterFeed ? "Sync all feeds and timing" : "Sync to World Feed")
+            .help(isMasterFeed ? "Sync all feeds and timing" : "Sync to Main Feed")
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 14)
@@ -1008,7 +1008,7 @@ public struct SpatialVideoPlayerView: View {
                 backend.pause()
             }
         }
-        if manual { showSyncToast("Syncing with World Feed…") }
+        if manual { showSyncToast("Syncing with Main Feed…") }
     }
 
     private func applyFollowerCommand(_ command: PlaybackSyncCommand) {

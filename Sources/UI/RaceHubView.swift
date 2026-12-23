@@ -12,7 +12,7 @@ public enum RaceHubSessionFilter: String, CaseIterable, Identifiable, Sendable {
 
 /// Primary visionOS Race Hub launcher window.
 ///
-/// Opens alone on launch so the user can pick a race (Demo, 2026, 2025, or 2024), choose which
+/// Opens alone on launch so the user can pick a race, choose which
 /// companion windows open alongside it (World Feed, 3D Track, Inspector), spawn
 /// synced Driver Onboards, and trigger a manual **Sync All** command matching the World Feed master clock.
 @MainActor
@@ -69,11 +69,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     private var filteredSessions: [SessionSummary] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return store.availableSessions.filter { session in
-            if session.isDemo {
-                return query.isEmpty || session.displayTitle.lowercased().contains(query) || session.circuitShortName.lowercased().contains(query)
-            }
-
-            guard session.year == selectedYear else { return false }
+            guard !session.isDemo, session.year == selectedYear else { return false }
 
             let matchesFilter: Bool
             switch sessionFilter {
@@ -119,13 +115,13 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.9))
                     }
 
-                    if let active = syncCoordinator.activeSession ?? store.selectedSession {
+                    if let active = syncCoordinator.activeSession ?? store.selectedSession, !active.isDemo {
                         activeRaceControlCard(active)
                     }
 
                     seasonFilterBar
 
-                    if isLoadingSeason && filteredSessions.isEmpty {
+                    if filteredSessions.isEmpty && (isLoadingSeason || store.isLoading) {
                         HStack(spacing: 12) {
                             ProgressView()
                             Text("Loading \(selectedYear) OpenF1 race calendar…")
@@ -209,7 +205,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Toggle(isOn: $coordinator.autoSyncEnabled) {
-                    Label("Auto-Sync to World Feed", systemImage: "link")
+                    Label("Auto-Sync to Main Feed", systemImage: "link")
                         .font(.caption.weight(.semibold))
                 }
                 .toggleStyle(.switch)
@@ -219,7 +215,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
 
             HStack(spacing: 10) {
                 companionToggleChip(
-                    title: "World Feed",
+                    title: "Main Feed",
                     symbol: "tv.fill",
                     isOn: $coordinator.openWorldFeedOnLaunch,
                     tint: .red
@@ -240,7 +236,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                 Spacer()
 
                 HStack(spacing: 6) {
-                    quickOpenButton("World Feed", symbol: "tv", action: onOpenWorldFeed)
+                    quickOpenButton("Main Feed", symbol: "tv", action: onOpenWorldFeed)
                     quickOpenButton("3D Track", symbol: "cube.transparent", action: onOpenTrackVolume)
                     quickOpenButton("Timing", symbol: "list.number") {
                         showingTimingTower = true
@@ -320,9 +316,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                             .font(.race(10))
                             .tracking(0.8)
                             .foregroundStyle(PitWallPalette.drsOpenGreen)
-                        if session.isDemo {
-                            badgePill("OFFLINE DEMO", tint: PitWallPalette.demoIndigo)
-                        } else if hasSavedLink {
+                        if hasSavedLink {
                             badgePill("F1 TV LINK SAVED", tint: PitWallPalette.drsOpenGreen)
                         }
                     }
@@ -340,8 +334,8 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
 
                         Label(
                             isMasterActive
-                                ? "World Feed \(masterTime) • \(syncCoordinator.masterIsPlaying ? "PLAYING" : "PAUSED")"
-                                : "World Feed clock idle (start video to sync)",
+                                ? "Main Feed \(masterTime) • \(syncCoordinator.masterIsPlaying ? "PLAYING" : "PAUSED")"
+                                : "Main Feed clock idle (start video to sync)",
                             systemImage: "clock.fill"
                         )
                         .font(.caption.monospacedDigit())
@@ -358,7 +352,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                             let formatted = String(format: "%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
                             syncFeedbackText = "Synced All @ \(formatted)"
                         } else {
-                            syncFeedbackText = "Start World Feed video first"
+                            syncFeedbackText = "Start Main Feed video first"
                         }
                         Task { @MainActor in
                             try? await Task.sleep(for: .seconds(2.5))
@@ -498,9 +492,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
         } label: {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    if session.isDemo {
-                        badgePill("2M DEMO", tint: PitWallPalette.demoIndigo)
-                    } else if session.sessionName.localizedCaseInsensitiveContains("Sprint") {
+                    if session.sessionName.localizedCaseInsensitiveContains("Sprint") {
                         badgePill("SPRINT", tint: .orange)
                     } else if session.sessionType.localizedCaseInsensitiveContains("Qualifying") {
                         badgePill("QUALIFYING", tint: .purple)

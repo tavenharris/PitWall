@@ -212,10 +212,19 @@ public final class PlaybackSyncCoordinator {
     }
 
     public func setVideoToTelemetryOffset(_ offsetSeconds: TimeInterval, for sessionKey: Int) {
-        videoOffsetsBySessionKey[String(sessionKey)] = offsetSeconds == 0 ? nil : offsetSeconds
+        saveVideoOffset(offsetSeconds, for: sessionKey)
+    }
+
+    public func resetVideoToTelemetryOffset(for sessionKey: Int) {
+        saveVideoOffset(nil, for: sessionKey)
+    }
+
+    // An exact zero is a valid calibration. Only Reset restores automatic wall-clock alignment.
+    private func saveVideoOffset(_ offsetSeconds: TimeInterval?, for sessionKey: Int) {
+        videoOffsetsBySessionKey[String(sessionKey)] = offsetSeconds
         defaults.set(videoOffsetsBySessionKey, forKey: StorageKeys.raceVideoOffsets)
         if activeSession?.sessionKey == sessionKey {
-            activeVideoToTelemetryOffset = offsetSeconds
+            activeVideoToTelemetryOffset = offsetSeconds ?? 0
             syncTelemetryToCurrentMaster()
         }
     }

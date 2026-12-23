@@ -289,12 +289,12 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
     // MARK: - Column Header
 
     private var columnHeaderBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Text("P")
                 .frame(width: 26, alignment: .center)
 
             Text("DRIVER")
-                .frame(width: 82, alignment: .leading)
+                .frame(width: 108, alignment: .leading)
 
             gapToggle
 
@@ -434,6 +434,21 @@ private struct TimingTowerRow: View {
         return Color(pitWallRGB: driver.teamColorRGB)
     }
 
+    // OpenF1 includes sponsor names and uses RB for some earlier Racing Bulls entries.
+    private func teamLogoName(_ name: String) -> String? {
+        let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        switch key {
+        case _ where key.contains("racingbulls") || key == "rb" || key.contains("visacashapprb") || key.hasPrefix("rbf1"):
+            return "team-racingbulls"
+        case _ where key.contains("redbull"): return "team-redbullracing"
+        case _ where key.contains("sauber"): return "team-kicksauber"
+        case _ where key.contains("haas"): return "team-haasf1team"
+        default:
+            let teams = ["alpine", "astonmartin", "audi", "cadillac", "ferrari", "mclaren", "mercedes", "williams"]
+            return teams.first(where: { key.contains($0) }).map { "team-" + $0 }
+        }
+    }
+
     private var positionAccent: Color {
         switch entry.position {
         case 1: PitWallPalette.podiumGold
@@ -460,7 +475,7 @@ private struct TimingTowerRow: View {
     var body: some View {
         HStack(spacing: 4) {
             Button(action: onSelect) {
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     // Position numeral
                     Text("\(entry.position)")
                         .font(.race(15))
@@ -473,6 +488,21 @@ private struct TimingTowerRow: View {
                         .fill(teamColor)
                         .frame(width: 4, height: 28)
                         .shadow(color: isSelected ? teamColor.opacity(0.85) : .clear, radius: 5)
+
+                    Group {
+                        if let logo = driver.flatMap({ teamLogoName($0.teamName) }) {
+                            Image(logo)
+                                .resizable()
+                                .scaledToFit()
+                                // Monochrome marks use the driver’s team color via the asset catalog.
+                                .foregroundStyle(teamColor)
+                                .shadow(color: .black.opacity(0.45), radius: 1, y: 1)
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
 
                     // Driver acronym + PIT / Checkered badge
                     HStack(spacing: 4) {
@@ -627,7 +657,8 @@ private struct TimingTowerRow: View {
     }
 
     private var rowAccessibilityLabel: String {
-        let name = driver?.fullName ?? "Driver \(entry.driverNumber)"
+        var name = driver?.fullName ?? "Driver \(entry.driverNumber)"
+        if let team = driver?.teamName, !team.isEmpty { name += ", " + team }
         if entry.isRetired { return "Position \(entry.position), \(name), out" }
         let finishSuffix = entry.isFinished ? ", finished" : ""
         let gapDesc = gapMode == .gap ? "gap \(timingReadout)" : "interval \(timingReadout)"

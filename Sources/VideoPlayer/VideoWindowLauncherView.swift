@@ -124,7 +124,7 @@ public struct VideoWindowLauncherView: View {
                             .background(Color(red: 0.90, green: 0.16, blue: 0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Spawn World Feed")
+                            Text("Spawn Main Feed")
                                 .font(.subheadline.weight(.semibold))
                             Text(f1TVBaseURL.host ?? "F1 TV")
                                 .font(.caption)

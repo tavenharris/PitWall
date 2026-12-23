@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "filename": "team-alpine.png",
+      "idiom": "universal",
+      "scale": "1x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

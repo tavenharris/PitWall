@@ -638,7 +638,7 @@ public enum VideoFeedType: Codable, Hashable, Sendable {
 
     public var badgeText: String {
         switch self {
-        case .mainBroadcast: "WORLD FEED"
+        case .mainBroadcast: "MAIN FEED"
         case .driverOnboard(_, let acronym): "\(acronym) ONBOARD"
         case .timingChannel: "DATA CHANNEL"
         case .customURL: "STREAM"
@@ -686,7 +686,7 @@ public struct VideoFeedConfig: Codable, Hashable, Sendable, Identifiable {
     public static func mainBroadcast(url: URL = defaultMainBroadcastURL) -> VideoFeedConfig {
         VideoFeedConfig(
             id: mainBroadcastID,
-            title: "F1 TV — World Feed",
+            title: "F1 TV — Main Feed",
             feedType: .mainBroadcast,
             url: url,
             isLocalFallback: false,
