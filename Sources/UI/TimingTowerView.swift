@@ -582,23 +582,33 @@ private struct TimingTowerRow: View {
 // MARK: - Mini-Sector Color Bar Strip
 
 @MainActor
-private struct MiniSectorStrip: View {
+struct MiniSectorStrip: View {
     let sectors: [[MiniSectorStatus]]
+    var expanded = false
     private static let placeholderCount = 6
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: expanded ? 12 : 5) {
             ForEach(0..<3, id: \.self) { sectorIndex in
                 let segments = segmentsForSector(sectorIndex)
-                HStack(spacing: 1.5) {
-                    ForEach(0..<segments.count, id: \.self) { segIndex in
-                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(segments[segIndex].color)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 8)
+                VStack(spacing: 8) {
+                    if expanded {
+                        Text("SECTOR \(sectorIndex + 1)")
+                            .font(.race(10))
+                            .tracking(0.6)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: expanded ? 3 : 1.5) {
+                        ForEach(0..<segments.count, id: \.self) { segIndex in
+                            RoundedRectangle(cornerRadius: expanded ? 3 : 1.5, style: .continuous)
+                                .fill(segments[segIndex].color)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: expanded ? 22 : 8)
+                        }
                     }
                 }
-                .frame(width: 40)
+                .frame(width: expanded ? nil : 40)
+                .frame(maxWidth: expanded ? .infinity : nil)
             }
         }
     }

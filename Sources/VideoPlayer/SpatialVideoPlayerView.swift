@@ -172,12 +172,26 @@ public struct SpatialVideoPlayerView: View {
             .padding(16)
             .allowsHitTesting(false)
 
+            if dashURL != nil, let duration = dashBackend.videoDuration, duration > 0 {
+                VStack {
+                    Spacer()
+                    replayTimeline(duration: duration)
+                        .hoverEffect(in: HoverEffectGroup(playbackHover), isEnabled: !voiceOverEnabled && scrubTime == nil) { effect, active, _ in
+                            effect.animation(.easeInOut(duration: 0.18).delay(active ? 0 : 0.55)) {
+                                $0.opacity(active ? 1 : 0)
+                            }
+                        }
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
+            }
+
             // Sync confirmation toast
             if let syncToastMessage {
                 VStack {
                     Spacer()
                     syncToastView(message: syncToastMessage)
-                        .padding(.bottom, 22)
+                        .padding(.bottom, dashURL == nil ? 22 : 74)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 .allowsHitTesting(false)
@@ -186,7 +200,7 @@ public struct SpatialVideoPlayerView: View {
         .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 24))
         .hoverEffectGroup(HoverEffectGroup(playbackHover))
         .ornament(attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
-            bottomControlOrnament
+            playbackButtons
                 .padding(.top, 12)
                 .contentShape(.hoverEffect, Rectangle())
                 .hoverEffect(in: HoverEffectGroup(playbackHover), isEnabled: !voiceOverEnabled) { effect, active, _ in
@@ -495,31 +509,52 @@ public struct SpatialVideoPlayerView: View {
 
     // MARK: - Bottom Ornament Controls
 
-    private var bottomControlOrnament: some View {
-        VStack(spacing: 6) {
-            if dashURL != nil, let duration = dashBackend.videoDuration, duration > 0 {
-                HStack(spacing: 10) {
-                    Text(VideoPlayerTheme.formatClock(scrubTime ?? currentPlaybackTime))
-                    Slider(value: Binding(
-                        get: { min(duration, scrubTime ?? currentPlaybackTime) },
-                        set: { scrubTime = $0 }
-                    ), in: 0...duration) { editing in
-                        guard !editing, let target = scrubTime else { return }
-                        scrubTime = nil
-                        if !isMasterFeed { manuallyOffset = true }
-                        dashBackend.seek(to: target)
-                    }
-                    .accessibilityLabel("Replay position")
-                    .tint(accentColor)
-                    Text(VideoPlayerTheme.formatClock(duration))
+    private func replayTimeline(duration: Double) -> some View {
+        let elapsed = min(duration, max(0, scrubTime ?? currentPlaybackTime))
+        return HStack(spacing: 14) {
+            Text(VideoPlayerTheme.formatClock(elapsed))
+            GeometryReader { geometry in
+                let width = max(1, geometry.size.width)
+                let progress = width * CGFloat(elapsed / duration)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.32))
+                    Capsule().fill(accentColor).frame(width: progress)
+                    Circle().fill(.white)
+                        .frame(width: 10, height: 10)
+                        .offset(x: progress - 5)
                 }
-                .font(.caption.monospacedDigit())
-                .frame(width: 396)
-                .padding(.horizontal, 16)
-                .glassBackgroundEffect(in: Capsule())
+                .frame(height: scrubTime == nil ? 4 : 7)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        scrubTime = duration * Double(min(1, max(0, value.location.x / width)))
+                    }
+                    .onEnded { value in
+                        seekReplay(to: duration * Double(value.location.x / width), duration: duration)
+                    })
             }
-            playbackButtons
+            .frame(height: 48)
+            Text(VideoPlayerTheme.formatClock(duration))
         }
+        .font(.caption.monospacedDigit().weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .frame(maxWidth: 680)
+        .background(.black.opacity(0.48), in: Capsule())
+        .glassBackgroundEffect(in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Replay position")
+        .accessibilityValue("\(VideoPlayerTheme.formatClock(elapsed)) of \(VideoPlayerTheme.formatClock(duration))")
+        .accessibilityAdjustableAction { direction in
+            seekReplay(to: elapsed + (direction == .increment ? 10 : -10), duration: duration)
+        }
+    }
+
+    private func seekReplay(to target: Double, duration: Double) {
+        scrubTime = nil
+        if !isMasterFeed { manuallyOffset = true }
+        dashBackend.seek(to: min(duration, max(0, target)))
     }
 
     private var playbackButtons: some View {

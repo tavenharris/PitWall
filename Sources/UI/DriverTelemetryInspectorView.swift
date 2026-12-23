@@ -79,7 +79,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
     private func driverInspectorContent(driver: DriverInfo) -> some View {
         let teamColor = Color(pitWallRGB: driver.teamColorRGB)
         let frame = store.selectedDriverFrame
-        let sectors = store.timingSnapshot.sectorTimes[driver.driverNumber]
+        let sectors = store.timingSnapshot.miniSectors[driver.driverNumber] ?? []
         let tire = store.timingSnapshot.tireCompound[driver.driverNumber]
 
         return VStack(spacing: 10) {
@@ -119,7 +119,10 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
             .overlay(cardBorder)
 
             // Sectors S1 / S2 / S3
-            sectorCard(sectors: sectors)
+            MiniSectorStrip(sectors: sectors, expanded: true)
+                .padding(14)
+                .background(cardBackground)
+                .overlay(cardBorder)
 
             // Tire & Pit Stops + Lap Times
             tireAndLapCard(tire: tire, entry: timingEntry)
@@ -332,59 +335,6 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
         }
     }
 
-    // MARK: - Sector Times Card
-
-    private func sectorCard(sectors: DriverSectorTimes?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("ACTIVE SECTORS")
-                .font(.system(size: 10, weight: .black, design: .rounded))
-                .tracking(0.9)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                sectorTile(title: "SECTOR 1", time: sectors?.s1, status: sectors?.s1Status ?? .none)
-                sectorTile(title: "SECTOR 2", time: sectors?.s2, status: sectors?.s2Status ?? .none)
-                sectorTile(title: "SECTOR 3", time: sectors?.s3, status: sectors?.s3Status ?? .none)
-            }
-        }
-        .padding(14)
-        .background(cardBackground)
-        .overlay(cardBorder)
-    }
-
-    private func sectorTile(title: String, time: TimeInterval?, status: SectorStatus) -> some View {
-        VStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(status == .none ? Color.white.opacity(0.16) : status.color)
-                .frame(height: 3)
-
-            Text(title)
-                .font(.race(9))
-                .tracking(0.6)
-                .foregroundStyle(.secondary)
-
-            Text(TimingFormatter.formatSectorTime(time))
-                .font(.system(size: 16, weight: .heavy, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(status.color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-
-            Text(status.shortTag ?? "—")
-                .font(.system(size: 8.5, weight: .black, design: .rounded))
-                .tracking(0.6)
-                .foregroundStyle(status == .none ? Color.secondary.opacity(0.6) : status.color)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 6)
-        .background(status.pillTint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(status == .none ? Color.white.opacity(0.08) : status.color.opacity(0.45), lineWidth: 0.8)
-        )
-    }
-
     // MARK: - Tire & Lap Card
 
     private func tireAndLapCard(tire: TireInfo?, entry: DriverTimingEntry?) -> some View {
@@ -438,7 +388,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
     private func lapStat(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .font(.race(9))
                 .tracking(0.6)
                 .foregroundStyle(.secondary)
             Text(value)

@@ -33,6 +33,15 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
     public let maxRetentionSeconds: TimeInterval?
 
     private let lock = NSLock()
+    private var prunedBefore: Date?
+
+    /// Latest retained boundary among streams that actually dropped samples.
+    var retentionBoundary: Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return prunedBefore
+    }
+
     private var locationStreams: [Int: [LocationEntry]] = [:]
     private var carDataStreams: [Int: [CarDataEntry]] = [:]
 
@@ -77,9 +86,7 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
                 t: sample.date.timeIntervalSinceReferenceDate,
                 position: sample.position
             )
-            var stream = locationStreams[sample.driverNumber] ?? []
-            insertSorted(entry, into: &stream, time: \.t)
-            locationStreams[sample.driverNumber] = stream
+            insertSorted(entry, into: &locationStreams[sample.driverNumber, default: []], time: \.t)
         }
         for key in locationStreams.keys {
             if var stream = locationStreams[key] {
@@ -145,9 +152,7 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
                 drs: sample.drs,
                 rpm: sample.rpm
             )
-            var stream = carDataStreams[sample.driverNumber] ?? []
-            insertSorted(entry, into: &stream, time: \.t)
-            carDataStreams[sample.driverNumber] = stream
+            insertSorted(entry, into: &carDataStreams[sample.driverNumber, default: []], time: \.t)
         }
         for key in carDataStreams.keys {
             if var stream = carDataStreams[key] {
@@ -186,6 +191,7 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
 
     public func clear() {
         lock.lock()
+        prunedBefore = nil
         locationStreams.removeAll(keepingCapacity: false)
         carDataStreams.removeAll(keepingCapacity: false)
         lock.unlock()
@@ -389,6 +395,7 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
         _ array: inout [T],
         time keyPath: KeyPath<T, TimeInterval>
     ) {
+        let originalCount = array.count
         if let maxRetentionSeconds, let newest = array.last?[keyPath: keyPath] {
             let cutoff = newest - maxRetentionSeconds
             var dropCount = 0
@@ -402,6 +409,10 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
 
         if array.count > maxSamplesPerDriver {
             array.removeFirst(array.count - maxSamplesPerDriver)
+        }
+        if array.count < originalCount, let first = array.first {
+            let boundary = Date(timeIntervalSinceReferenceDate: first[keyPath: keyPath])
+            prunedBefore = max(prunedBefore ?? boundary, boundary)
         }
     }
 

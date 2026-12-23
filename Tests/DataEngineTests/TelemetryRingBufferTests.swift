@@ -164,3 +164,26 @@ struct TelemetryRingBufferTests {
         #expect(buffer.sampleCount(for: 1) == 100)
     }
 }
+
+@Test("Replay refetches evicted positions and keeps them after a backward seek")
+@MainActor
+func replayWindowRetention() {
+    let store = LiveTelemetryStore(ringBuffer: TelemetryRingBuffer(maxSamplesPerDriver: 4))
+    func time(_ n: Int) -> Date { Date(timeIntervalSinceReferenceDate: Double(n)) }
+    func load(_ seconds: ClosedRange<Int>) {
+        let samples = seconds.map {
+            OpenF1Location(driverNumber: 1, date: time($0), x: Double($0), y: 0, z: 0)
+        }
+        store.installWindow(time(seconds.lowerBound)...time(seconds.upperBound), locations: samples, cars: [])
+    }
+    load(0...3)
+    load(3...6)
+    #expect(!store.isWindowCovered(time(0)...time(2)))
+    #expect(store.isWindowCovered(time(3)...time(6)))
+    load(0...3)
+    #expect(store.interpolatedPosition(for: 1, at: time(1))?.x == 1)
+    #expect(!store.isWindowCovered(time(4)...time(6)))
+    load(100...103)
+    #expect(!store.isWindowCovered(time(1)...time(2)))
+    #expect(store.isWindowCovered(time(100)...time(103)))
+}

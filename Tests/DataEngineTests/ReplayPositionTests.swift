@@ -147,3 +147,30 @@ func replayRetirements() throws {
     #expect(retired(40) == [1, 3, 4])
     #expect(retired(-1) == [3])
 }
+
+@Test("Mini-sectors fill on each driver's clock and reset independently across seeks")
+func replayMiniSectors() {
+    let start = Date(timeIntervalSince1970: 1000)
+    let drivers = [1, 2].map {
+        DriverInfo(driverNumber: $0, acronym: "", fullName: "", teamColorHex: "FFFFFF")
+    }
+    func lap(_ number: Int, _ driver: Int, _ offset: Double) -> OpenF1Lap {
+        OpenF1Lap(driverNumber: driver, lapNumber: number, dateStart: start.addingTimeInterval(offset),
+                  lapDuration: 90, durationSector1: 20, durationSector2: 40, durationSector3: 30,
+                  segmentsSector1: [2049, 2051], segmentsSector2: [2048, 2064], segmentsSector3: [2051, 2049])
+    }
+    let laps = [lap(1, 1, 0), lap(2, 1, 90), lap(1, 2, 5)]
+    func bars(_ seconds: Double, _ driver: Int = 1) -> [[MiniSectorStatus]] {
+        TimingSnapshotBuilder.build(at: start.addingTimeInterval(seconds), drivers: drivers, laps: laps,
+                                    stints: [], pitStops: [], raceControl: [], circuit: nil,
+                                    ringBuffer: TelemetryRingBuffer()).miniSectors[driver] ?? []
+    }
+    let blank = Array(repeating: [MiniSectorStatus.unknown, .unknown], count: 3)
+    #expect(bars(0) == blank)
+    #expect(bars(10)[0] == [.green, .unknown])
+    #expect(bars(40) == [[.green, .purple], [.yellow, .unknown], blank[2]])
+    #expect(bars(90) == blank)
+    #expect(bars(90, 2)[2] == [.purple, .unknown])
+    #expect(bars(100)[0] == [.green, .unknown])
+    #expect(bars(75)[2] == [.purple, .unknown])
+}

@@ -182,8 +182,8 @@ struct OpenF1DecodingAndSnapshotTests {
         #expect(snapshot.tireCompound[4]?.compound == .soft)
         #expect(snapshot.tireCompound[4]?.ageLaps == 4)
 
-        // Mini-sectors from lap 1 fallback since lap 2 has none
-        #expect(snapshot.miniSectors[4]?[0] == [.purple, .yellow, .pitLane])
+        // Lap 2 has no segments. Never carry over lap 1 colors.
+        #expect(snapshot.miniSectors[4] == [[], [], []])
 
         // Global flag remains green while sector 2 = yellow and sector 3 = doubleYellow (DRS message didn't reset them)
         #expect(snapshot.flagStatus == .green)

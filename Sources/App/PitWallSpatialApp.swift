@@ -74,9 +74,7 @@ struct PitWallSpatialApp: App {
                 }
             )
             .id(syncCoordinator.activeRaceLoadGeneration)
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .frame(minWidth: 560, minHeight: 315)
-            .background(VideoWindowGeometry())
+            .videoWindowSizing()
             .onAppear { syncCoordinator.openCompanionIDs.insert(PitWallConstants.mainWorldFeedWindowID) }
             .onDisappear {
                 syncCoordinator.openCompanionIDs.remove(PitWallConstants.mainWorldFeedWindowID)
@@ -155,9 +153,7 @@ struct PitWallSpatialApp: App {
                     ContentUnavailableView("\(code) unavailable for this race", systemImage: "video.slash")
                 }
             }
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .frame(minWidth: 560, minHeight: 315)
-            .background(VideoWindowGeometry())
+            .videoWindowSizing(for: window)
             .task {
                 wireMasterTelemetrySync()
                 await prefetchPastSeasonsIfNeeded()
@@ -549,16 +545,43 @@ private struct SettingsSceneContainer: View {
     }
 }
 
+private extension View {
+    func videoWindowSizing(for follower: FollowerWindow? = nil) -> some View {
+        let width: CGFloat
+        if case .onboard = follower {
+            width = 320
+        } else {
+            width = 560
+        }
+        let minimum = CGSize(width: width, height: width * 9 / 16)
+        return aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .frame(minWidth: minimum.width, minHeight: minimum.height)
+            .background(VideoWindowGeometry(minimum: minimum))
+    }
+}
+
 /// Apply the restriction to the window containing this player, including restored windows.
 private struct VideoWindowGeometry: UIViewRepresentable {
+    let minimum: CGSize
+
     final class Anchor: UIView {
+        var minimum: CGSize = .zero {
+            didSet {
+                if minimum != oldValue { applyGeometry() }
+            }
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            applyGeometry()
+        }
+
+        private func applyGeometry() {
             guard let window, let scene = window.windowScene else { return }
-            let width = max(window.bounds.width, 560)
+            let width = max(window.bounds.width, minimum.width)
             let preferences = UIWindowScene.GeometryPreferences.Vision(
                 size: CGSize(width: width, height: width * 9 / 16),
-                minimumSize: CGSize(width: 560, height: 315),
+                minimumSize: minimum,
                 resizingRestrictions: .uniform
             )
             scene.requestGeometryUpdate(preferences) { error in
@@ -569,11 +592,14 @@ private struct VideoWindowGeometry: UIViewRepresentable {
 
     func makeUIView(context: Context) -> Anchor {
         let view = Anchor()
+        view.minimum = minimum
         view.isUserInteractionEnabled = false
         return view
     }
 
-    func updateUIView(_ uiView: Anchor, context: Context) {}
+    func updateUIView(_ uiView: Anchor, context: Context) {
+        uiView.minimum = minimum
+    }
 }
 
 private struct RaceTimingSyncControls: View {

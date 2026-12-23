@@ -48,9 +48,10 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private var cachedDemoSample: BundledDemoSample?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
     @ObservationIgnored private var windowFetchTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingWindow: ClosedRange<Date>?
     @ObservationIgnored private var sessionGeneration: Int = 0
-    @ObservationIgnored private var loadedWindows: [ClosedRange<Date>] = []
-    @ObservationIgnored private var isBufferingWindow: Bool = false
+    @ObservationIgnored private var loadedWindow: ClosedRange<Date>?
+    @ObservationIgnored private var switchingSession = false
     @ObservationIgnored private var lastPrefetchCheckTime: Date = .distantPast
     @ObservationIgnored private var timingRebuildAccumulator: TimeInterval = 0
     @ObservationIgnored private var driversByNumber: [Int: DriverInfo] = [:]
@@ -120,11 +121,13 @@ public final class LiveTelemetryStore: TelemetryStore {
         sessionGeneration += 1
         windowFetchTask?.cancel()
         windowFetchTask = nil
+        pendingWindow = nil
 
         let bufferRange = ringBuffer.timeRange
         let start = bufferRange?.lowerBound ?? sample.session.dateStart
         let end = max(bufferRange?.upperBound ?? sample.session.dateEnd, start.addingTimeInterval(1))
-        loadedWindows = [start...end]
+        loadedWindow = start...end
+        switchingSession = false
 
         syncClock = SyncClockState(
             playbackMode: .replay(sessionKey: sample.session.sessionKey),
@@ -313,9 +316,11 @@ public final class LiveTelemetryStore: TelemetryStore {
         stopLiveMode()
         windowFetchTask?.cancel()
         windowFetchTask = nil
+        pendingWindow = nil
         sessionGeneration += 1
         let activeGeneration = sessionGeneration
-        loadedWindows = []
+        switchingSession = true
+        defer { if activeGeneration == sessionGeneration { switchingSession = false } }
         errorMessage = nil
 
         if session.isDemo, let demo = cachedDemoSample, demo.session.sessionKey == session.sessionKey {
@@ -436,10 +441,8 @@ public final class LiveTelemetryStore: TelemetryStore {
             raceControl = fetchedRC
             retirementTimes = OpenF1Result.retirementTimes(results: results, laps: fetchedLaps, messages: fetchedRC)
 
-            ringBuffer.clear()
-            ringBuffer.appendLocations(fetchedLocations)
-            ringBuffer.appendCarData(fetchedCarData)
-            loadedWindows = [activeStart...activeEnd]
+            loadedWindow = nil
+            installWindow(activeStart...activeEnd, locations: fetchedLocations, cars: fetchedCarData)
 
             syncClock = SyncClockState(
                 playbackMode: .replay(sessionKey: session.sessionKey),
@@ -476,12 +479,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         guard case .replay = syncClock.playbackMode else { return }
 
         let generation = sessionGeneration
-        isBufferingWindow = true
-        defer {
-            if generation == sessionGeneration {
-                isBufferingWindow = false
-            }
-        }
+        guard !switchingSession, !Task.isCancelled else { return }
         let clampedCenter = min(max(timestamp, syncClock.sessionStartTime), syncClock.sessionEndTime)
         let desiredStart = max(syncClock.sessionStartTime, clampedCenter.addingTimeInterval(-radiusBefore))
         let desiredEnd = min(syncClock.sessionEndTime, clampedCenter.addingTimeInterval(radiusAfter))
@@ -508,12 +506,10 @@ public final class LiveTelemetryStore: TelemetryStore {
             )
             guard generation == sessionGeneration, !Task.isCancelled else { return }
 
-            ringBuffer.appendLocations(locs)
-            ringBuffer.appendCarData(cars)
-            recordLoadedWindow(desiredStart...desiredEnd)
+            installWindow(desiredStart...desiredEnd, locations: locs, cars: cars)
             refreshSnapshotsNow()
             statusMessage = "Loaded \(session.displayTitle)"
-            dataEngineLogger.notice("Buffered telemetry window: +\(locs.count, privacy: .public) locs, +\(cars.count, privacy: .public) car samples")
+            dataEngineLogger.notice("Buffered session \(session.sessionKey, privacy: .public) from \(elapsedMin, privacy: .public)m \(elapsedSec, privacy: .public)s: +\(locs.count, privacy: .public) locs, +\(cars.count, privacy: .public) car samples")
         } catch {
             guard generation == sessionGeneration, !Task.isCancelled else { return }
             statusMessage = "Telemetry buffer failed: \(error.localizedDescription)"
@@ -526,49 +522,54 @@ public final class LiveTelemetryStore: TelemetryStore {
         lookaheadSeconds: TimeInterval = 15.0,
         prioritizeCancelExisting: Bool
     ) {
-        guard let session = selectedSession, !session.isDemo else { return }
+        guard !switchingSession, let session = selectedSession, !session.isDemo else { return }
         let checkRange = target...min(syncClock.sessionEndTime, target.addingTimeInterval(lookaheadSeconds))
-        guard !isWindowCovered(checkRange) else { return }
-
-        if isBufferingWindow {
-            guard prioritizeCancelExisting else { return }
+        // Repeated video sync events in the same slice should share the download.
+        if let pendingWindow, pendingWindow.contains(target) { return }
+        if prioritizeCancelExisting {
             windowFetchTask?.cancel()
             windowFetchTask = nil
+            pendingWindow = nil
         }
+        guard windowFetchTask == nil, !isWindowCovered(checkRange) else { return }
 
-        isBufferingWindow = true
+        let before: TimeInterval = 25
+        let after: TimeInterval = 155
+        pendingWindow = target.addingTimeInterval(-before)...target.addingTimeInterval(after)
         windowFetchTask = Task { @MainActor [weak self] in
-            if prioritizeCancelExisting {
-                // Brief debounce while user actively drags the scrubber or video seeks rapidly.
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else {
-                    self?.isBufferingWindow = false
-                    return
+            // A cancelled request must never clear its replacement's busy state.
+            defer {
+                if !Task.isCancelled {
+                    self?.windowFetchTask = nil
+                    self?.pendingWindow = nil
                 }
             }
-            guard let self else { return }
-            await self.ensureWindowLoaded(around: target, radiusBefore: 25.0, radiusAfter: 155.0)
-        }
-    }
-
-    private func isWindowCovered(_ range: ClosedRange<Date>) -> Bool {
-        loadedWindows.contains { existing in
-            existing.lowerBound <= range.lowerBound && existing.upperBound >= range.upperBound
-        }
-    }
-
-    private func recordLoadedWindow(_ newRange: ClosedRange<Date>) {
-        var all = loadedWindows + [newRange]
-        all.sort { $0.lowerBound < $1.lowerBound }
-        var merged: [ClosedRange<Date>] = []
-        for interval in all {
-            if let last = merged.last, interval.lowerBound <= last.upperBound.addingTimeInterval(2.0) {
-                merged[merged.count - 1] = last.lowerBound...max(last.upperBound, interval.upperBound)
-            } else {
-                merged.append(interval)
+            if prioritizeCancelExisting {
+                try? await Task.sleep(for: .milliseconds(300))
             }
+            guard !Task.isCancelled, let self else { return }
+            await self.ensureWindowLoaded(around: target, radiusBefore: before, radiusAfter: after)
         }
-        loadedWindows = merged
+    }
+
+    func isWindowCovered(_ range: ClosedRange<Date>) -> Bool {
+        guard let loadedWindow else { return false }
+        return loadedWindow.contains(range.lowerBound) && loadedWindow.contains(range.upperBound)
+    }
+
+    func installWindow(_ range: ClosedRange<Date>, locations: [OpenF1Location], cars: [OpenF1CarData]) {
+        // The ring drops oldest samples first. A backward refill into a full ring
+        // would immediately evict itself. Start fresh on rewinds and disjoint jumps.
+        var coverage = range
+        if let previous = loadedWindow, previous.contains(range.lowerBound) {
+            coverage = previous.lowerBound...max(previous.upperBound, range.upperBound)
+        } else {
+            ringBuffer.clear()
+        }
+        ringBuffer.appendLocations(locations)
+        ringBuffer.appendCarData(cars)
+        let start = max(coverage.lowerBound, ringBuffer.retentionBoundary ?? coverage.lowerBound)
+        loadedWindow = start <= coverage.upperBound ? start...coverage.upperBound : nil
     }
 
     // MARK: - Live Mode Ingestion

@@ -52,6 +52,34 @@ struct OpenF1Result: Decodable, Sendable {
 public enum TimingSnapshotBuilder: Sendable {
     private static let sectorEpsilon: TimeInterval = 1e-6
 
+    // OpenF1 supplies ordered colors but no individual segment crossing times.
+    // Recompute from the replay clock so rewinding also hides future segments.
+    private static func visibleMiniSectors(
+        lap: OpenF1Lap?, at timestamp: Date, estimatedLapSeconds: Double
+    ) -> [[MiniSectorStatus]] {
+        guard let lap, let start = lap.dateStart else { return [[], [], []] }
+        let elapsed = timestamp.timeIntervalSince(start)
+        let splits = [lap.durationSector1, lap.durationSector2, lap.durationSector3]
+        let known = splits.compactMap { $0 }.filter { $0 > 0 && $0.isFinite }
+        let remaining = (lap.lapDuration ?? estimatedLapSeconds) - known.reduce(0, +)
+        let fallback = remaining > 0 ? remaining / Double(max(1, 3 - known.count)) : estimatedLapSeconds / 3
+        var sectors = lap.decodedMiniSectors
+        var sectorStart = 0.0
+        for index in sectors.indices {
+            let split = splits[index] ?? 0
+            let duration = split > 0 && split.isFinite ? split : fallback
+            let count = sectors[index].count
+            for segment in sectors[index].indices {
+                let end = sectorStart + duration * Double(segment + 1) / Double(count)
+                if elapsed + sectorEpsilon < end {
+                    sectors[index][segment] = .unknown
+                }
+            }
+            sectorStart += duration
+        }
+        return sectors
+    }
+
     public static func build(
         at timestamp: Date,
         drivers: [DriverInfo],
@@ -189,16 +217,9 @@ public enum TimingSnapshotBuilder: Sendable {
                 s3Status: sectorStatus(value: s3, personalBest: personalBestS3[driverNumber], sessionBest: sessionBestS3)
             )
 
-            // Mini-sectors from active lap (or most recent lap that contains segments).
-            if let segLap = driverLaps.last(where: {
-                !($0.segmentsSector1 ?? []).isEmpty ||
-                !($0.segmentsSector2 ?? []).isEmpty ||
-                !($0.segmentsSector3 ?? []).isEmpty
-            }) {
-                miniSectorsByDriver[driverNumber] = segLap.decodedMiniSectors
-            } else {
-                miniSectorsByDriver[driverNumber] = [[], [], []]
-            }
+            miniSectorsByDriver[driverNumber] = visibleMiniSectors(
+                lap: activeLap, at: timestamp, estimatedLapSeconds: estimatedLapSeconds
+            )
 
             // Active tire compound & lap age.
             let effectiveLap = max(driverLapNumber, 1)
