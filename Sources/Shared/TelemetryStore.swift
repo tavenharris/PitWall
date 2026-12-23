@@ -46,6 +46,14 @@ public protocol TelemetryStore: AnyObject, Observable {
     func startLiveMode(apiToken: String?) async
     /// Advances replay clock and refreshes observable UI snapshots (driven by display/timer tick).
     func advanceClock(by deltaSeconds: TimeInterval)
+
+    // MARK: - Strategy & Telemetry Graphs
+    func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval) -> CircleOfDoomData
+    func raceTraceData(baseline: RaceTraceBaseline, referenceDriverNumber: Int?) -> RaceTraceData
+    func positionTraceData() -> PositionTraceData
+    func tyreStrategyData() -> TyreStrategyData
+    func telemetryTrace(for driverNumber: Int, windowSeconds: TimeInterval, maxPoints: Int) -> [TelemetryTraceSample]
+    var estimatedPitLossSeconds: TimeInterval { get }
 }
 
 public extension TelemetryStore {
@@ -66,6 +74,13 @@ public extension TelemetryStore {
     func syncToBroadcast() {
         syncToBroadcast(delay: SyncClockState.defaultLiveDelaySeconds)
     }
+
+    var estimatedPitLossSeconds: TimeInterval { 22.0 }
+    func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval) -> CircleOfDoomData { .empty }
+    func raceTraceData(baseline: RaceTraceBaseline, referenceDriverNumber: Int?) -> RaceTraceData { .empty }
+    func positionTraceData() -> PositionTraceData { .empty }
+    func tyreStrategyData() -> TyreStrategyData { .empty }
+    func telemetryTrace(for driverNumber: Int, windowSeconds: TimeInterval, maxPoints: Int) -> [TelemetryTraceSample] { [] }
 }
 
 /// Optional notification constants for coordinating window opens from SwiftUI / SpatialTrack taps.
@@ -82,6 +97,7 @@ public enum PitWallConstants {
     public static let raceHubWindowID = "pitwall-race-hub"
     public static let volumetricWindowID = "pitwall-track-volume"
     public static let driverInspectorWindowID = "pitwall-driver-inspector"
+    public static let graphsWindowID = "pitwall-race-graphs"
     public static let mainWorldFeedWindowID = "pitwall-world-feed"
     public static let videoFeedWindowID = "video-feed"
     public static let settingsWindowID = "pitwall-settings"

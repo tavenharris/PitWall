@@ -59,6 +59,31 @@ public final class PlaybackSyncCoordinator {
 
     // Avoid bringing already-placed windows to the front on every race selection.
     @ObservationIgnored public var openCompanionIDs: Set<String> = []
+    /// Uppercase driver acronyms that currently have an onboard video window open.
+    public private(set) var openOnboardAcronyms: Set<String> = []
+    @ObservationIgnored private var openOnboardCounts: [String: Int] = [:]
+
+    public func registerOnboardOpen(acronym: String) {
+        let key = acronym.uppercased()
+        guard !key.isEmpty else { return }
+        openOnboardCounts[key, default: 0] += 1
+        openOnboardAcronyms.insert(key)
+    }
+
+    public func registerOnboardClosed(acronym: String) {
+        let key = acronym.uppercased()
+        guard let count = openOnboardCounts[key] else { return }
+        if count <= 1 {
+            openOnboardCounts.removeValue(forKey: key)
+            openOnboardAcronyms.remove(key)
+        } else {
+            openOnboardCounts[key] = count - 1
+        }
+    }
+
+    public func isOnboardOpen(for acronym: String) -> Bool {
+        openOnboardAcronyms.contains(acronym.uppercased())
+    }
 
     public func canResumeRace(_ key: Int, loadedSessionKey: Int?) -> Bool {
         activeRaceLoadGeneration > 0 && activeSession?.sessionKey == key && loadedSessionKey == key

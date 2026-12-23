@@ -163,6 +163,67 @@ public final class LiveTelemetryStore: TelemetryStore {
         driversByNumber[driverNumber]
     }
 
+    // MARK: - Strategy & Telemetry Graphs
+
+    public var estimatedPitLossSeconds: TimeInterval {
+        RaceGraphBuilder.estimatedPitLoss(from: pitStops, circuitKey: circuit?.circuitKey ?? selectedSession?.circuitKey)
+    }
+
+    public func circleOfDoomData(focusDriverNumber: Int?, pitLossSeconds: TimeInterval) -> CircleOfDoomData {
+        RaceGraphBuilder.buildCircleOfDoom(
+            at: syncClock.effectiveTimestamp(),
+            focusDriverNumber: focusDriverNumber ?? selectedDriverNumber,
+            pitLossSeconds: pitLossSeconds,
+            snapshot: timingSnapshot,
+            drivers: drivers,
+            laps: laps,
+            circuit: circuit,
+            ringBuffer: ringBuffer
+        )
+    }
+
+    public func raceTraceData(baseline: RaceTraceBaseline, referenceDriverNumber: Int?) -> RaceTraceData {
+        RaceGraphBuilder.buildRaceTrace(
+            baseline: baseline,
+            referenceDriverNumber: referenceDriverNumber ?? selectedDriverNumber,
+            currentLap: timingSnapshot.lapNumber,
+            drivers: drivers,
+            laps: laps,
+            stints: stints,
+            pitStops: pitStops,
+            raceControl: raceControl
+        )
+    }
+
+    public func positionTraceData() -> PositionTraceData {
+        RaceGraphBuilder.buildPositionTrace(
+            currentLap: timingSnapshot.lapNumber,
+            drivers: drivers,
+            laps: laps,
+            positionHistory: positionHistory
+        )
+    }
+
+    public func tyreStrategyData() -> TyreStrategyData {
+        RaceGraphBuilder.buildTyreStrategy(
+            currentLap: timingSnapshot.lapNumber,
+            totalLaps: timingSnapshot.totalLaps,
+            laps: laps,
+            stints: stints,
+            pitStops: pitStops
+        )
+    }
+
+    public func telemetryTrace(for driverNumber: Int, windowSeconds: TimeInterval, maxPoints: Int) -> [TelemetryTraceSample] {
+        RaceGraphBuilder.buildTelemetryTrace(
+            for: driverNumber,
+            at: syncClock.effectiveTimestamp(),
+            windowSeconds: windowSeconds,
+            maxPoints: maxPoints,
+            ringBuffer: ringBuffer
+        )
+    }
+
     /// Returns the earliest recorded `date_start` across drivers for `lapNumber` (useful for
     /// calibrating F1 TV's pre-race intro offset via "Lights Out" or "Match Lap X").
     public func lapStartTimestamp(for lapNumber: Int) -> Date? {

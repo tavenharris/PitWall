@@ -514,7 +514,7 @@ public enum TimingSnapshotBuilder: Sendable {
 
 // MARK: - Closed-Loop Arc-Length Lookup
 
-private struct TrackArcTable {
+struct TrackArcTable {
     let points: [SIMD2<Float>]
     let cumulative: [Double]
     let totalLength: Double

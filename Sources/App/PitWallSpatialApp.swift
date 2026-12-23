@@ -125,6 +125,28 @@ struct PitWallSpatialApp: App {
         .windowResizability(.contentMinSize)
         .defaultSize(width: 500, height: 640)
 
+        // MARK: - Standalone Strategy & Telemetry Graph Windows
+        WindowGroup("Race Graph", id: PitWallConstants.graphsWindowID, for: RaceGraphKind.self) { $kind in
+            if let kind {
+                RaceGraphWindowView(store: store, kind: kind)
+                    .background(
+                        GraphWindowGeometry(
+                            defaultSize: RaceGraphWindowView<LiveTelemetryStore>.defaultSize(for: kind),
+                            minimumSize: RaceGraphWindowView<LiveTelemetryStore>.minimumSize(for: kind)
+                        )
+                    )
+                    .task {
+                        wireMasterTelemetrySync()
+                        await prefetchPastSeasonsIfNeeded()
+                    }
+            }
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .windowStyle(.plain)
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 420, height: 340)
+
         // MARK: - Multi-Window Driver Onboards & Custom Streams (Followers)
         WindowGroup(id: PitWallConstants.videoFeedWindowID, for: FollowerWindow.self) { $window in
             Group {
@@ -154,6 +176,7 @@ struct PitWallSpatialApp: App {
                 }
             }
             .videoWindowSizing(for: window)
+            .modifier(OnboardPresenceModifier(window: window, syncCoordinator: syncCoordinator))
             .task {
                 wireMasterTelemetrySync()
                 await prefetchPastSeasonsIfNeeded()
@@ -415,6 +438,7 @@ private struct TabletopSceneContainer: View {
     let store: LiveTelemetryStore
 
     @Environment(\.openWindow) private var openWindow
+    @State private var showingGraphPicker = false
 
     var body: some View {
         TabletopTrackView(store: store) { tappedDriver in
@@ -431,12 +455,13 @@ private struct TimingTowerContainer: View {
     let syncCoordinator: PlaybackSyncCoordinator
 
     @Environment(\.openWindow) private var openWindow
-    @State private var showingVideoLauncher = false
+    @State private var showingGraphPicker = false
 
     var body: some View {
         VStack(spacing: 8) {
             TimingTowerView(
                 store: store,
+                openOnboardAcronyms: syncCoordinator.openOnboardAcronyms,
                 onOpenInspector: { _ in
                     openWindow(id: PitWallConstants.driverInspectorWindowID)
                 },
@@ -486,19 +511,18 @@ private struct TimingTowerContainer: View {
                 .hoverEffect(.highlight)
 
                 Button {
-                    showingVideoLauncher = true
+                    showingGraphPicker = true
                 } label: {
-                    Label("Multi-Cam", systemImage: "rectangle.grid.2x2")
+                    Label("Graphs", systemImage: "chart.xyaxis.line")
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
                 .hoverEffect(.highlight)
-                .popover(isPresented: $showingVideoLauncher) {
-                    VideoWindowLauncherView(
-                        drivers: store.drivers,
-                        f1TVBaseURL: syncCoordinator.onboardLaunchURL(fallback: settings.resolvedF1TVURL)
-                    )
-                    .frame(width: 440, height: 500)
+                .popover(isPresented: $showingGraphPicker) {
+                    GraphPickerPopoverView { kind in
+                        showingGraphPicker = false
+                        openWindow(id: PitWallConstants.graphsWindowID, value: kind)
+                    }
                 }
 
                 Button {
@@ -517,12 +541,52 @@ private struct TimingTowerContainer: View {
     }
 }
 
+/// Balances open/close registration for driver onboard windows inside `PlaybackSyncCoordinator`.
+private struct OnboardPresenceModifier: ViewModifier {
+    let window: FollowerWindow?
+    let syncCoordinator: PlaybackSyncCoordinator
+
+    @State private var registeredAcronym: String?
+
+    private var desiredAcronym: String? {
+        if case .onboard(let code) = window {
+            return code.uppercased()
+        }
+        return nil
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                updateRegistration(to: desiredAcronym)
+            }
+            .onChange(of: desiredAcronym) { _, newValue in
+                updateRegistration(to: newValue)
+            }
+            .onDisappear {
+                updateRegistration(to: nil)
+            }
+    }
+
+    private func updateRegistration(to newCode: String?) {
+        guard newCode != registeredAcronym else { return }
+        if let old = registeredAcronym {
+            syncCoordinator.registerOnboardClosed(acronym: old)
+        }
+        if let next = newCode {
+            syncCoordinator.registerOnboardOpen(acronym: next)
+        }
+        registeredAcronym = newCode
+    }
+}
+
 private struct DriverInspectorSceneContainer: View {
     let store: LiveTelemetryStore
     let settings: AppSettingsStore
     let syncCoordinator: PlaybackSyncCoordinator
 
     @Environment(\.openWindow) private var openWindow
+    @State private var showingGraphPicker = false
 
     var body: some View {
         DriverTelemetryInspectorView(store: store) { driver in
@@ -557,6 +621,49 @@ private extension View {
         return aspectRatio(16.0 / 9.0, contentMode: .fit)
             .frame(minWidth: minimum.width, minHeight: minimum.height)
             .background(VideoWindowGeometry(minimum: minimum))
+    }
+}
+
+/// Sets freeform compact minimum and initial sizes for each standalone graph window.
+private struct GraphWindowGeometry: UIViewRepresentable {
+    let defaultSize: CGSize
+    let minimumSize: CGSize
+
+    final class Anchor: UIView {
+        var defaultSize: CGSize = .zero
+        var minimumSize: CGSize = .zero
+        private var hasApplied = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyIfNeeded()
+        }
+
+        private func applyIfNeeded() {
+            guard !hasApplied, let window, let scene = window.windowScene else { return }
+            hasApplied = true
+            let preferences = UIWindowScene.GeometryPreferences.Vision(
+                size: defaultSize,
+                minimumSize: minimumSize,
+                resizingRestrictions: .freeform
+            )
+            scene.requestGeometryUpdate(preferences) { error in
+                appLogger.warning("Graph window sizing failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.defaultSize = defaultSize
+        view.minimumSize = minimumSize
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: Anchor, context: Context) {
+        uiView.defaultSize = defaultSize
+        uiView.minimumSize = minimumSize
     }
 }
 

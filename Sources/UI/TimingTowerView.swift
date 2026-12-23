@@ -11,6 +11,7 @@ private enum TimingGapMode: String, CaseIterable, Identifiable {
 @MainActor
 public struct TimingTowerView<Store: TelemetryStore>: View {
     private let store: Store
+    private let openOnboardAcronyms: Set<String>
     private let onOpenInspector: ((Int) -> Void)?
     private let onOpenOnboard: ((DriverInfo) -> Void)?
 
@@ -18,10 +19,12 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
 
     public init(
         store: Store,
+        openOnboardAcronyms: Set<String> = [],
         onOpenInspector: ((Int) -> Void)? = nil,
         onOpenOnboard: ((DriverInfo) -> Void)? = nil
     ) {
         self.store = store
+        self.openOnboardAcronyms = Set(openOnboardAcronyms.map { $0.uppercased() })
         self.onOpenInspector = onOpenInspector
         self.onOpenOnboard = onOpenOnboard
     }
@@ -70,14 +73,17 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 5) {
                         ForEach(orderedEntries) { entry in
+                            let rowDriver = store.driver(for: entry.driverNumber)
+                            let isOnboardOpen = rowDriver.map { openOnboardAcronyms.contains($0.acronym.uppercased()) } ?? false
                             TimingTowerRow(
                                 entry: entry,
-                                driver: store.driver(for: entry.driverNumber),
+                                driver: rowDriver,
                                 tire: store.timingSnapshot.tireCompound[entry.driverNumber],
                                 miniSectors: store.timingSnapshot.miniSectors[entry.driverNumber] ?? [],
                                 numericInterval: store.timingSnapshot.intervals[entry.driverNumber] ?? nil,
                                 gapMode: gapMode,
                                 isSelected: store.selectedDriverNumber == entry.driverNumber,
+                                isOnboardOpen: isOnboardOpen,
                                 onSelect: {
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                                         store.selectDriver(entry.driverNumber)
@@ -419,6 +425,7 @@ private struct TimingTowerRow: View {
     let numericInterval: TimeInterval?
     let gapMode: TimingGapMode
     let isSelected: Bool
+    let isOnboardOpen: Bool
     let onSelect: () -> Void
     let onOpenOnboard: ((DriverInfo) -> Void)?
 
@@ -538,25 +545,52 @@ private struct TimingTowerRow: View {
 
     private var onboardButton: some View {
         let canOpen = driver != nil && onOpenOnboard != nil
+        let iconColor: Color
+        let fillColor: Color
+        let strokeColor: Color
+        if isOnboardOpen {
+            iconColor = teamColor
+            fillColor = teamColor.opacity(0.24)
+            strokeColor = teamColor.opacity(0.85)
+        } else if canOpen {
+            iconColor = Color.white.opacity(0.86)
+            fillColor = Color.white.opacity(0.10)
+            strokeColor = Color.clear
+        } else {
+            iconColor = Color.white.opacity(0.25)
+            fillColor = Color.clear
+            strokeColor = Color.clear
+        }
         return Button {
             guard let driver else { return }
             onOpenOnboard?(driver)
         } label: {
             Image(systemName: "video.fill")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(canOpen ? Color.white.opacity(0.86) : Color.white.opacity(0.25))
+                .foregroundStyle(iconColor)
                 .frame(width: 32, height: 32)
                 .background(
                     Circle()
-                        .fill(canOpen ? Color.white.opacity(0.10) : Color.clear)
+                        .fill(fillColor)
                 )
+                .overlay(
+                    Circle()
+                        .strokeBorder(strokeColor, lineWidth: isOnboardOpen ? 1.25 : 0)
+                )
+                .shadow(color: isOnboardOpen ? teamColor.opacity(0.55) : .clear, radius: 6)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!canOpen)
         .hoverEffect(.highlight)
-        .accessibilityLabel("Open \(driver?.acronym ?? "driver") onboard camera")
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isOnboardOpen)
+        .accessibilityLabel(
+            isOnboardOpen
+                ? "\(driver?.acronym ?? "Driver") onboard camera open"
+                : "Open \(driver?.acronym ?? "driver") onboard camera"
+        )
+        .accessibilityAddTraits(isOnboardOpen ? .isSelected : [])
     }
 
     private func statusTag(_ text: String, color: Color) -> some View {

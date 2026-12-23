@@ -32,6 +32,7 @@
 		998CF8CA9F7387C363759D7B /* TimingTowerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA496DEF2AF552C992749F3 /* TimingTowerView.swift */; };
 		AF42DC11B777B81F01948F47 /* PitWallSpatialApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 866DA785250489B816A58282 /* PitWallSpatialApp.swift */; };
 		C3D8105CA291BD6AD849C573 /* Shaka-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = E0A29FC96E3AC61AC5C79357 /* Shaka-LICENSE.txt */; };
+		C640F9CACBBA05C4BB1BB185 /* RaceGraphsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BED57AA262E9580316723E2 /* RaceGraphsView.swift */; };
 		DA5F7FCAE67688ED70DA22BB /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B351E1AC6FC0F5B24234BA58 /* SettingsView.swift */; };
 		E216AD0318365FFE50CFB2D2 /* VideoWindowLauncherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B6C1E3CD571FCBABC4F1BA9 /* VideoWindowLauncherView.swift */; };
 		E33D5EA0772AA133A05C93CD /* DriverTelemetryInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56EAC5EBC5F752D7BA247D4B /* DriverTelemetryInspectorView.swift */; };
@@ -51,6 +52,7 @@
 		2B6C1E3CD571FCBABC4F1BA9 /* VideoWindowLauncherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoWindowLauncherView.swift; sourceTree = "<group>"; };
 		40EA89C7F65BD0DEA35783DE /* SharedWebDataStoreProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedWebDataStoreProvider.swift; sourceTree = "<group>"; };
 		4A08DCA3EA5C1E3FDEFA313F /* PitWallReplay.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = PitWallReplay.js; sourceTree = "<group>"; };
+		4BED57AA262E9580316723E2 /* RaceGraphsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RaceGraphsView.swift; sourceTree = "<group>"; };
 		5369D135BB25665AC92C9887 /* SpatialVideoPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialVideoPlayerView.swift; sourceTree = "<group>"; };
 		55ED4E58E83FAF2AE4DA0F5C /* RaceHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RaceHubView.swift; sourceTree = "<group>"; };
 		56EAC5EBC5F752D7BA247D4B /* DriverTelemetryInspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverTelemetryInspectorView.swift; sourceTree = "<group>"; };
@@ -169,6 +171,7 @@
 			children = (
 				56EAC5EBC5F752D7BA247D4B /* DriverTelemetryInspectorView.swift */,
 				017531CE2A9731FC03F2B0B9 /* RaceControlBannerView.swift */,
+				4BED57AA262E9580316723E2 /* RaceGraphsView.swift */,
 				55ED4E58E83FAF2AE4DA0F5C /* RaceHubView.swift */,
 				B351E1AC6FC0F5B24234BA58 /* SettingsView.swift */,
 				FB7598F20544361BB4745859 /* SyncControlOrnamentView.swift */,
@@ -284,6 +287,7 @@
 				FD8E8519C1A2D642DEB4ECA2 /* F1WebViewWrapper.swift in Sources */,
 				AF42DC11B777B81F01948F47 /* PitWallSpatialApp.swift in Sources */,
 				0D0E6A73D80F3C7A752FB34B /* RaceControlBannerView.swift in Sources */,
+				C640F9CACBBA05C4BB1BB185 /* RaceGraphsView.swift in Sources */,
 				6DA1E94D28061338BC66898E /* RaceHubView.swift in Sources */,
 				9710BF46ABB4952BB407024B /* ReplayProbeView.swift in Sources */,
 				DA5F7FCAE67688ED70DA22BB /* SettingsView.swift in Sources */,

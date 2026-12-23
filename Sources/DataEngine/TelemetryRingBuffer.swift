@@ -341,6 +341,68 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
         return result
     }
 
+    /// Returns downsampled telemetry frames for `driverNumber` across `start...end`.
+    public func frames(
+        for driverNumber: Int,
+        from start: Date,
+        to end: Date,
+        maxPoints: Int = 180
+    ) -> [TelemetryFrame] {
+        guard end >= start else { return [] }
+        let startT = start.timeIntervalSinceReferenceDate
+        let endT = end.timeIntervalSinceReferenceDate
+        let limit = max(maxPoints, 2)
+
+        lock.lock()
+        defer { lock.unlock() }
+        guard let carStream = carDataStreams[driverNumber], !carStream.isEmpty else { return [] }
+
+        // Binary search first index with t >= startT.
+        var low = 0
+        var high = carStream.count
+        while low < high {
+            let mid = (low + high) / 2
+            if carStream[mid].t < startT {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        let firstIdx = low
+        var lastIdx = firstIdx
+        while lastIdx < carStream.count && carStream[lastIdx].t <= endT {
+            lastIdx += 1
+        }
+        let sliceCount = lastIdx - firstIdx
+        guard sliceCount > 0 else { return [] }
+
+        let stride = sliceCount > limit ? Double(sliceCount - 1) / Double(limit - 1) : 1.0
+        let count = sliceCount > limit ? limit : sliceCount
+        var result: [TelemetryFrame] = []
+        result.reserveCapacity(count)
+
+        for i in 0..<count {
+            let idx = sliceCount > limit
+                ? firstIdx + min(sliceCount - 1, Int((Double(i) * stride).rounded()))
+                : firstIdx + i
+            let e = carStream[idx]
+            result.append(
+                TelemetryFrame(
+                    timestamp: e.timestamp,
+                    driverNumber: driverNumber,
+                    position: .zero,
+                    speed: e.speed,
+                    gear: e.gear,
+                    throttle: e.throttle,
+                    brake: e.brake,
+                    drs: e.drs,
+                    rpm: e.rpm
+                )
+            )
+        }
+        return result
+    }
+
     /// Emits frames at `referenceNow + delayOffsetSeconds` (e.g., `-45.0` emits frames 45s in the past).
     public func emittedFrames(
         referenceNow: Date,

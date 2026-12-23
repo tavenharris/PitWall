@@ -390,12 +390,14 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(store.drivers) { driver in
+                                let isOpen = syncCoordinator.isOnboardOpen(for: driver.acronym)
+                                let teamColor = Color(pitWallRGB: driver.teamColorRGB)
                                 Button {
                                     onOpenOnboard(driver)
                                 } label: {
                                     HStack(spacing: 6) {
                                         RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                            .fill(Color(pitWallRGB: driver.teamColorRGB))
+                                            .fill(teamColor)
                                             .frame(width: 4, height: 18)
                                         Text("\(driver.driverNumber)")
                                             .font(.caption2.weight(.bold).monospacedDigit())
@@ -404,12 +406,15 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                                             .font(.caption.weight(.black))
                                         Image(systemName: "video.fill")
                                             .font(.system(size: 10))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(isOpen ? teamColor : .secondary)
                                     }
                                     .padding(.horizontal, 10)
                                     .frame(minHeight: 38)
-                                    .background(PitWallPalette.cardFillStrong, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.7))
+                                    .background(isOpen ? teamColor.opacity(0.20) : PitWallPalette.cardFillStrong, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(isOpen ? teamColor.opacity(0.75) : PitWallPalette.cardStroke, lineWidth: isOpen ? 1.1 : 0.7)
+                                    )
                                 }
                                 .buttonStyle(.plain)
                                 .hoverEffect(.highlight)
