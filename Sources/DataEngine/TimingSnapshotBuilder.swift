@@ -99,34 +99,37 @@ public struct QualifyingPeriod: Sendable {
     }
 
     func hasFinished(
-        driver: Int, laps: [OpenF1Lap], at timestamp: Date, personalBest: TimeInterval?,
-        estimatedLapSeconds: TimeInterval, inPit: Bool
+        driver: Int, laps: [OpenF1Lap], at timestamp: Date,
+        ringBuffer: TelemetryRingBuffer, track: TrackArcTable
     ) -> Bool {
-        guard let finish, timestamp >= finish, participants?.contains(driver) != false,
-              !laps.isEmpty else { return false }
+        guard let finish, timestamp >= finish, participants?.contains(driver) != false else { return false }
 
-        // Starting a cooldown lap proves the driver crossed the line. Its own
-        // duration must never postpone or undo the flag for the flying lap.
+        // A new lap proves a crossing. Never wait for the cooldown lap to end.
         if laps.contains(where: { ($0.dateStart ?? .distantPast) >= finish && $0.isPitOutLap != true }) {
             return true
         }
-        guard let lap = laps.last(where: { ($0.dateStart ?? .distantFuture) < finish }),
-              let start = lap.dateStart else { return false }
-        if inPit { return true }
-        // Pit-out durations can include time spent in the garage.
-        if lap.isPitOutLap != true, let duration = lap.lapDuration, duration.isFinite, duration > 0 {
-            return timestamp >= start.addingTimeInterval(duration)
+        if let lap = laps.last(where: { ($0.dateStart ?? .distantFuture) < finish }),
+           let start = lap.dateStart, lap.isPitOutLap != true {
+            let splits = [lap.durationSector1, lap.durationSector2, lap.durationSector3]
+                .compactMap { $0 }.filter { $0.isFinite && $0 > 0 }
+            let duration = lap.lapDuration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+                ?? (splits.count == 3 ? splits.reduce(0, +) : nil)
+            if let duration {
+                let crossing = start.addingTimeInterval(duration)
+                if crossing >= finish { return crossing <= timestamp }
+            }
         }
-        if let s1 = lap.durationSector1, let s2 = lap.durationSector2, let s3 = lap.durationSector3,
-           s1 > 0, s2 > 0, s3 > 0 {
-            return timestamp >= start.addingTimeInterval(s1 + s2 + s3)
+
+        // An abandoned lap or pit entry isn't a finish. Only accept raw samples
+        // crossing the line, never a projected position or an estimated lap time.
+        guard let line = track.points.first,
+              let ahead = track.points.first(where: { simd_distance_squared($0, line) > 1 }) else {
+            return false
         }
-        // Missing final split and no following lap (e.g. HAD, Las Vegas Q3).
-        // Estimate only the badge. Never award an estimated time on the board.
-        let pace = personalBest ?? estimatedLapSeconds
-        let known = [lap.durationSector1, lap.durationSector2, lap.durationSector3]
-            .compactMap { $0 }.filter { $0 > 0 }.reduce(0, +)
-        return timestamp >= start.addingTimeInterval(max(pace, known))
+        return ringBuffer.crossedFinishLine(
+            driver: driver, from: finish, through: timestamp,
+            line: line, forward: simd_normalize(ahead - line)
+        )
     }
 
     // FIA lap numbers can differ from OpenF1. Match the driver's published time instead.
@@ -513,8 +516,7 @@ public enum TimingSnapshotBuilder: Sendable {
                 if let qualifying {
                     return qualifying.hasFinished(
                         driver: record.driverNumber, laps: allDriverLaps, at: timestamp,
-                        personalBest: record.bestLapTime, estimatedLapSeconds: estimatedLapSeconds,
-                        inPit: driversCurrentlyInPit.contains(record.driverNumber)
+                        ringBuffer: ringBuffer, track: trackArc
                     )
                 }
                 guard let chequeredAt else { return false }

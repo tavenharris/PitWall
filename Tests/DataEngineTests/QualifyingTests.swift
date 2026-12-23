@@ -130,9 +130,39 @@ func qualifyingFinishBadges() {
         return snapshot.positions.filter(\.isFinished).map(\.driverNumber).sorted()
     }
     #expect(finished(0).isEmpty)
-    #expect(finished(76) == [3, 6])
-    #expect(finished(91.72) == [3, 6, 12])
-    #expect(finished(95) == [3, 6, 12])
-    #expect(finished(300) == [3, 6, 12])
+    #expect(finished(76) == [3])
+    #expect(finished(91.72) == [3, 12])
+    #expect(finished(95) == [3, 12])
+    #expect(finished(300) == [3, 12])
     #expect(finished(60).isEmpty)
+}
+
+@Test("Missing qualifying times require a recorded forward crossing on the track")
+func qualifyingPositionFinish() {
+    let zero = Date(timeIntervalSince1970: 10000)
+    let events = [OpenF1RaceControl(date: zero, flag: "CHEQUERED")]
+    let laps = [OpenF1Lap(driverNumber: 3, lapNumber: 20, dateStart: zero - 19)]
+    let period = QualifyingPeriod.periods(messages: events, scheduledStart: zero - 780, sprint: false, laps: laps).first
+    let circuit = CircuitLayout(circuitKey: 152, name: "Las Vegas", trackPoints: [
+        [2105, -575, 0], [2155, -516, 0], [2273, -380, 0]
+    ])
+    let ring = TelemetryRingBuffer()
+    func finished(_ seconds: Double) -> Bool {
+        TimingSnapshotBuilder.build(
+            at: zero + seconds, drivers: [], laps: laps, stints: [], pitStops: [], raceControl: events,
+            circuit: circuit, ringBuffer: ring, qualifying: period
+        ).positions.first?.isFinished == true
+    }
+    #expect(!finished(300))
+    ring.appendLocation(driverNumber: 3, timestamp: zero + 75.904, position: [2076, -609, 0])
+    ring.appendLocation(driverNumber: 3, timestamp: zero + 76.164, position: [2204, -458, 0])
+    #expect(!finished(75.95))
+    #expect(finished(76.2))
+    #expect(!finished(70))
+    ring.clear()
+    for (i, point) in [SIMD3<Float>(2076, -609, 0), [2204, -458, 0], [2076, -609, 0],
+                       [2204, -458, 0], [1876, -409, 0], [2004, -258, 0]].enumerated() {
+        ring.appendLocation(driverNumber: 3, timestamp: zero + [-0.5, 0.1, 0.5, 4, 7, 7.3][i], position: point)
+    }
+    #expect(!finished(10))
 }

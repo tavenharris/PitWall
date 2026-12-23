@@ -258,6 +258,36 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
         return Self.interpolatePositionLocked(in: stream, at: timestamp.timeIntervalSinceReferenceDate)
     }
 
+    /// Test consecutive recorded XY samples against a finite, directional finish line.
+    /// OpenF1 coordinates are in decimetres. Reject pit-lane passes and telemetry jumps.
+    func crossedFinishLine(
+        driver: Int, from flag: Date, through playhead: Date,
+        line: SIMD2<Float>, forward: SIMD2<Float>
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let stream = locationStreams[driver], stream.count >= 2 else { return false }
+        let start = Self.bracketingIndex(in: stream, at: flag.timeIntervalSinceReferenceDate, time: \.t)
+        for i in (start + 1)..<stream.count {
+            let a = stream[i - 1], b = stream[i]
+            if b.timestamp > playhead { break }
+            let dt = b.t - a.t
+            guard dt > 0, dt <= 1.5,
+                  !TrackArcTable.isZeroPlaceholder(a.position),
+                  !TrackArcTable.isZeroPlaceholder(b.position) else { continue }
+            let p = SIMD2(a.position.x, a.position.y) - line
+            let q = SIMD2(b.position.x, b.position.y) - line
+            let before = simd_dot(p, forward), after = simd_dot(q, forward)
+            guard before < 0, after >= 0, simd_distance(p, q) <= Float(dt) * 1200 + 50 else { continue }
+            let fraction = -before / (after - before)
+            if simd_length(p + (q - p) * fraction) <= 120,
+               a.timestamp.addingTimeInterval(dt * Double(fraction)) >= flag {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Combines interpolated position and interpolated/nearest car telemetry into a `TelemetryFrame`.
     public func frame(for driverNumber: Int, at timestamp: Date) -> TelemetryFrame? {
         let targetT = timestamp.timeIntervalSinceReferenceDate
