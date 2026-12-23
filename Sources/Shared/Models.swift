@@ -258,10 +258,13 @@ public enum TrackFlagStatus: String, Codable, Hashable, Sendable {
             }
             return .safetyCar
         }
-        if f.contains("RED") { return .red }
+        if f.contains("CHEQUERED") || f.contains("CHECKERED")
+            || m.contains("CHEQUERED FLAG") || m.contains("CHECKERED FLAG") {
+            return .chequered
+        }
+        if f == "RED" || f.contains("RED FLAG") || m.contains("RED FLAG") { return .red }
         if f.contains("DOUBLE") { return .doubleYellow }
         if f.contains("YELLOW") { return .yellow }
-        if f.contains("CHEQUERED") || f.contains("CHECKERED") { return .chequered }
         return .green
     }
 }
@@ -372,6 +375,7 @@ public struct DriverTimingEntry: Codable, Hashable, Sendable, Identifiable {
     public let bestLapTime: TimeInterval?
     public let isInPit: Bool
     public let isRetired: Bool
+    public let isFinished: Bool
     public let pitStops: Int
 
     public init(
@@ -383,6 +387,7 @@ public struct DriverTimingEntry: Codable, Hashable, Sendable, Identifiable {
         bestLapTime: TimeInterval? = nil,
         isInPit: Bool = false,
         isRetired: Bool = false,
+        isFinished: Bool = false,
         pitStops: Int = 0
     ) {
         self.driverNumber = driverNumber
@@ -393,6 +398,7 @@ public struct DriverTimingEntry: Codable, Hashable, Sendable, Identifiable {
         self.bestLapTime = bestLapTime
         self.isInPit = isInPit
         self.isRetired = isRetired
+        self.isFinished = isFinished
         self.pitStops = pitStops
     }
 }

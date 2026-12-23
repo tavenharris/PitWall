@@ -297,6 +297,14 @@ public enum TimingSnapshotBuilder: Sendable {
             return lhs.driverNumber < rhs.driverNumber
         }
 
+        // 7. Reconstruct global flag status, per-marshal-sector flags, chequered timestamp, and recent FIA messages.
+        let (globalFlag, sectorFlags, recentMessages, chequeredAt) = evaluateRaceControl(
+            raceControl,
+            at: timestamp,
+            circuit: circuit,
+            maxMessages: maxMessages
+        )
+
         var positions: [DriverTimingEntry] = []
         positions.reserveCapacity(sortedRecords.count)
         var intervals: [Int: TimeInterval?] = [:]
@@ -341,6 +349,39 @@ public enum TimingSnapshotBuilder: Sendable {
                 }
             }
 
+            let isRetired = retirementTimes[record.driverNumber].map { $0 <= timestamp } ?? false
+            let isFinished: Bool = {
+                guard !isRetired, let chequeredAt else { return false }
+                let allDriverLaps = lapsByDriver[record.driverNumber] ?? []
+                // Check whether the driver completed a lap at or after the chequered flag fell.
+                for lap in allDriverLaps.reversed() {
+                    guard let start = lap.dateStart else { continue }
+                    let dur: TimeInterval? = {
+                        if let d = lap.lapDuration, d.isFinite, d > 10.0 { return d }
+                        let s1 = lap.durationSector1 ?? 0
+                        let s2 = lap.durationSector2 ?? 0
+                        let s3 = lap.durationSector3 ?? 0
+                        if s1 > 0 && s2 > 0 && s3 > 0 { return s1 + s2 + s3 }
+                        return nil
+                    }()
+                    guard let dur else { continue }
+                    let finishTime = start.addingTimeInterval(dur)
+                    if finishTime >= chequeredAt.addingTimeInterval(-2.0) {
+                        return timestamp >= finishTime
+                    }
+                    // Earlier laps completed before the chequered flag; stop scanning if far behind.
+                    if finishTime < chequeredAt.addingTimeInterval(-estimatedLapSeconds * 1.5) {
+                        break
+                    }
+                }
+                // Qualifying drivers waiting in the garage are finished once the chequered flag falls.
+                if record.isInPit && timestamp >= chequeredAt {
+                    return true
+                }
+                // Safety fallback if a driver's final lap duration is missing from OpenF1.
+                return timestamp >= chequeredAt.addingTimeInterval(max(estimatedLapSeconds * 1.25, 110.0))
+            }()
+
             intervals[record.driverNumber] = intervalSeconds
             positions.append(
                 DriverTimingEntry(
@@ -351,19 +392,12 @@ public enum TimingSnapshotBuilder: Sendable {
                     lastLapTime: record.lastLapTime,
                     bestLapTime: record.bestLapTime,
                     isInPit: record.isInPit,
-                    isRetired: retirementTimes[record.driverNumber].map { $0 <= timestamp } ?? false,
+                    isRetired: isRetired,
+                    isFinished: isFinished,
                     pitStops: record.pitStops
                 )
             )
         }
-
-        // 7. Reconstruct global flag status, per-marshal-sector flags, and recent FIA messages.
-        let (globalFlag, sectorFlags, recentMessages) = evaluateRaceControl(
-            raceControl,
-            at: timestamp,
-            circuit: circuit,
-            maxMessages: maxMessages
-        )
 
         let maxStintLapEnd = stints.compactMap(\.lapEnd).max() ?? 0
         let totalLaps = totalLapsOverride ?? max(globalCurrentLap, max(maxLapInDataset, maxStintLapEnd))
@@ -390,7 +424,7 @@ public enum TimingSnapshotBuilder: Sendable {
         at timestamp: Date,
         circuit: CircuitLayout?,
         maxMessages: Int
-    ) -> (TrackFlagStatus, [Int: TrackFlagStatus], [RaceControlMessage]) {
+    ) -> (TrackFlagStatus, [Int: TrackFlagStatus], [RaceControlMessage], Date?) {
         var sectorFlags: [Int: TrackFlagStatus] = [:]
         if let sectors = circuit?.marshalSectors {
             for sector in sectors {
@@ -403,6 +437,7 @@ public enum TimingSnapshotBuilder: Sendable {
             .sorted { $0.date < $1.date }
 
         var globalFlag: TrackFlagStatus = .green
+        var chequeredAt: Date?
 
         for msg in visibleChronological {
             let rawFlag = (msg.flag ?? "").uppercased()
@@ -419,6 +454,8 @@ public enum TimingSnapshotBuilder: Sendable {
                 || upperText.contains("GREEN LIGHT")
                 || upperText.contains("TRACK CLEAR")
                 || upperText.contains("RED FLAG")
+                || upperText.contains("CHEQUERED FLAG")
+                || upperText.contains("CHECKERED FLAG")
 
             guard isFlagRelevant else { continue }
 
@@ -443,19 +480,28 @@ public enum TimingSnapshotBuilder: Sendable {
             // Track-wide / global flag transitions.
             if upperText.contains("VSC ENDING") || upperText.contains("VIRTUAL SAFETY CAR ENDING") {
                 globalFlag = .green
+                chequeredAt = nil
             } else if upperText.contains("SAFETY CAR IN THIS LAP") {
                 globalFlag = .yellow
+                chequeredAt = nil
             } else if isClearMessage {
                 globalFlag = .green
+                chequeredAt = nil
                 for key in sectorFlags.keys {
                     sectorFlags[key] = .green
+                }
+            } else if parsed == .chequered {
+                globalFlag = .chequered
+                if chequeredAt == nil {
+                    chequeredAt = msg.date
                 }
             } else if parsed == .red
                 || parsed == .safetyCar
                 || parsed == .virtualSafetyCar
-                || parsed == .chequered
                 || parsed == .yellow
                 || parsed == .doubleYellow {
+                // Once the chequered flag has waved, ignore stray post-race flags until an explicit clear/green.
+                if globalFlag == .chequered { continue }
                 globalFlag = parsed
             }
         }
@@ -465,7 +511,7 @@ public enum TimingSnapshotBuilder: Sendable {
             .prefix(max(maxMessages, 0))
             .map { $0.toRaceControlMessage() }
 
-        return (globalFlag, sectorFlags, Array(recentMessages))
+        return (globalFlag, sectorFlags, Array(recentMessages), chequeredAt)
     }
 
     private static func activeStint(from sortedStints: [OpenF1Stint], atLap lap: Int) -> OpenF1Stint? {

@@ -474,14 +474,17 @@ private struct TimingTowerRow: View {
                         .frame(width: 4, height: 28)
                         .shadow(color: isSelected ? teamColor.opacity(0.85) : .clear, radius: 5)
 
-                    // Driver acronym + PIT badge
+                    // Driver acronym + PIT / Checkered badge
                     HStack(spacing: 4) {
                         Text(driver?.acronym ?? "#\(entry.driverNumber)")
                             .font(.race(15))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
-                        if entry.isInPit && !entry.isRetired {
+                        if entry.isFinished && !entry.isRetired {
+                            CheckeredFlagBadge(columns: 4, rows: 2, size: CGSize(width: 20, height: 10))
+                                .accessibilityLabel("Finished")
+                        } else if entry.isInPit && !entry.isRetired {
                             statusTag("PIT", color: PitWallPalette.pitCyan)
                         }
                     }
@@ -528,8 +531,27 @@ private struct TimingTowerRow: View {
             onboardButton
         }
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isSelected ? teamColor.opacity(0.20) : Color.white.opacity(0.045))
+            ZStack(alignment: .trailing) {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isSelected ? teamColor.opacity(0.20) : Color.white.opacity(0.045))
+
+                if entry.isFinished && !entry.isRetired {
+                    CheckeredFlagStrip()
+                        .opacity(0.28)
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .white, location: 1.0)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .allowsHitTesting(false)
+                }
+            }
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -607,9 +629,57 @@ private struct TimingTowerRow: View {
     private var rowAccessibilityLabel: String {
         let name = driver?.fullName ?? "Driver \(entry.driverNumber)"
         if entry.isRetired { return "Position \(entry.position), \(name), out" }
+        let finishSuffix = entry.isFinished ? ", finished" : ""
         let gapDesc = gapMode == .gap ? "gap \(timingReadout)" : "interval \(timingReadout)"
         let tireDesc = tire.map { "\($0.compound.label), \($0.ageLaps) laps" } ?? "unknown tire"
-        return "Position \(entry.position), \(name), \(gapDesc), \(tireDesc)"
+        return "Position \(entry.position), \(name), \(gapDesc), \(tireDesc)\(finishSuffix)"
+    }
+}
+
+// MARK: - Checkered Flag Pattern
+
+@MainActor
+private struct CheckeredFlagBadge: View {
+    let columns: Int
+    let rows: Int
+    let size: CGSize
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let cellW = canvasSize.width / CGFloat(columns)
+            let cellH = canvasSize.height / CGFloat(rows)
+            for row in 0..<rows {
+                for col in 0..<columns {
+                    let isWhite = (row + col).isMultiple(of: 2)
+                    let rect = CGRect(x: CGFloat(col) * cellW, y: CGFloat(row) * cellH, width: cellW, height: cellH)
+                    context.fill(Path(rect), with: .color(isWhite ? .white : Color.black.opacity(0.9)))
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.55), lineWidth: 0.6)
+        )
+    }
+}
+
+@MainActor
+private struct CheckeredFlagStrip: View {
+    var body: some View {
+        Canvas { context, size in
+            let cell: CGFloat = 8
+            let cols = Int(ceil(size.width / cell))
+            let rows = Int(ceil(size.height / cell))
+            for row in 0..<rows {
+                for col in 0..<cols {
+                    let isWhite = (row + col).isMultiple(of: 2)
+                    let rect = CGRect(x: CGFloat(col) * cell, y: CGFloat(row) * cell, width: cell, height: cell)
+                    context.fill(Path(rect), with: .color(isWhite ? .white : Color.black.opacity(0.85)))
+                }
+            }
+        }
     }
 }
 
