@@ -34,6 +34,82 @@ public struct CarDriverComponent: Component, Sendable {
 
 // MARK: - Car Marker Entity
 
+/// Shared parts from the cockpit USDZ, whose local forward axis is -Z.
+@MainActor
+enum FormulaCarAsset {
+    static let flapPivot = SIMD3<Float>(0, 0.895, 2.60)
+    static let closedAngle: Float = -0.54
+    static func axlePosition(_ n: Int) -> SIMD3<Float> {
+        let side: Float = n.isMultiple(of: 2) ? 1 : -1
+        return [side * (n < 5 ? 0.8 : 0.76), n < 5 ? 0.34 : 0.36, n < 5 ? -1.34 : 1.69]
+    }
+
+    private static let parts = Task { @MainActor () -> [String: MeshResource]? in
+        let roles = ["Livery", "Carbon", "Black", "Accent", "Rain", "Flap"]
+        let wheels = (3...6).flatMap { n in ["Tire","Rim","Band","Hub"].map { "Axle\(n)" + $0 } }
+        let asset = try? await Entity(named: "PitWallFormula.usdz")
+        var meshes: [String: MeshResource] = [:]
+        for name in roles + wheels {
+            guard let mesh = asset?.findEntity(named: name)?.components[ModelComponent.self]?.mesh else {
+                print("Formula mesh missing: \(name). Using built-in car.")
+                return nil
+            }
+            meshes[name] = mesh
+        }
+        return meshes
+    }
+
+    static func loadParts() async -> [String: MeshResource]? { await parts.value }
+
+    // Bake wheel and closed flap transforms once. The whole grid shares one
+    // three-material mesh, without a hierarchy of animated parts per marker.
+    private(set) static var mapMesh: MeshResource?
+    static func prepareMapMesh() async {
+        guard let meshes = await loadParts(), mapMesh == nil else { return }
+        var groups = [["Livery", "Flap"], ["Black", "Carbon", "Rain"], ["Accent"]]
+        var offsets = ["Flap": flapPivot]
+        for n in 3...6 {
+            for (suffix, group) in [("Hub",0), ("Tire",1), ("Rim",1), ("Band",2)] {
+                let key = "Axle\(n)" + suffix
+                offsets[key] = axlePosition(n)
+                groups[group].append(key)
+            }
+        }
+
+        var descriptors: [MeshDescriptor] = []
+        for (index, names) in groups.enumerated() {
+            var positions: [SIMD3<Float>] = []
+            var normals: [SIMD3<Float>] = []
+            var indices: [UInt32] = []
+            for name in names {
+                guard let mesh = meshes[name] else { return }
+                let rotation = simd_quatf(angle: name == "Flap" ? closedAngle : 0, axis: [1,0,0])
+                let offset = offsets[name] ?? .zero
+                for model in mesh.contents.models {
+                    for part in model.parts {
+                        guard let triangles = part.triangleIndices, let directions = part.normals else { return }
+                        let base = UInt32(positions.count)
+                        indices += triangles.elements.map { $0 + base }
+                        positions += part.positions.elements.map { (rotation.act($0) + offset) * (0.030 / 5.28) }
+                        normals += directions.elements.map { rotation.act($0) }
+                    }
+                }
+            }
+            var descriptor = MeshDescriptor(name: names[0])
+            descriptor.positions = MeshBuffer(positions)
+            descriptor.normals = MeshBuffer(normals)
+            descriptor.primitives = .triangles(indices)
+            descriptor.materials = .allFaces(UInt32(index))
+            descriptors.append(descriptor)
+        }
+        do {
+            mapMesh = try MeshResource.generate(from: descriptors)
+        } catch {
+            print("Unable to prepare track car mesh: \(error)")
+        }
+    }
+}
+
 /// Sleek miniature 3D F1 car marker with team-colored sculpted shell, base halo ring,
 /// floating acronym billboard, and visionOS gaze/pinch selection components.
 @MainActor
@@ -198,6 +274,12 @@ public final class CarMarkerEntity: Entity {
         carbonMat.baseColor = .init(tint: UIColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1.0))
         carbonMat.metallic = .init(floatLiteral: 0.45)
         carbonMat.roughness = .init(floatLiteral: 0.36)
+
+        if let mesh = FormulaCarAsset.mapMesh {
+            let accent = SimpleMaterial(color: .lightGray, roughness: 0.35, isMetallic: true)
+            container.addChild(ModelEntity(mesh: mesh, materials: [bodyMat, carbonMat, accent]))
+            return
+        }
 
         // Glossy tinted obsidian cockpit canopy / helmet dome.
         var canopyMat = PhysicallyBasedMaterial()

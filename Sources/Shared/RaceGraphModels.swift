@@ -11,6 +11,10 @@ public enum RaceGraphKind: String, CaseIterable, Identifiable, Codable, Hashable
 
     public var id: String { rawValue }
 
+    public static func available(for session: SessionSummary?) -> [Self] {
+        session?.isQualifying == true ? [.telemetry] : allCases
+    }
+
     public var title: String {
         switch self {
         case .circleOfDoom: "Circle of Doom"

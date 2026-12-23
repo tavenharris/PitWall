@@ -47,6 +47,7 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private var laps: [OpenF1Lap] = []
     @ObservationIgnored private var stints: [OpenF1Stint] = []
     @ObservationIgnored private var pitStops: [OpenF1Pit] = []
+    public private(set) var qualifyingPeriods: [QualifyingPeriod] = []
     @ObservationIgnored private var raceControl: [OpenF1RaceControl] = []
     @ObservationIgnored private var cachedDemoSample: BundledDemoSample?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
@@ -121,6 +122,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         laps = sample.laps
         stints = sample.stints
         pitStops = sample.pitStops
+        qualifyingPeriods = []
         raceControl = sample.raceControl
         retirementTimes = OpenF1Result.retirementTimes(results: [], laps: [], messages: raceControl)
         rebuildPositionFallbackIndex()
@@ -493,7 +495,11 @@ public final class LiveTelemetryStore: TelemetryStore {
                     return (lap.lapNumber, date)
                 }
                 .sorted { $0.0 < $1.0 }
-            let preferredStart = lapStartCandidate.first(where: { $0.0 >= 2 })?.1
+            let periods = session.isQualifying ? QualifyingPeriod.periods(
+                messages: fetchedRC, scheduledStart: fullStart,
+                sprint: session.sessionName.localizedCaseInsensitiveContains("sprint"), laps: fetchedLaps
+            ) : []
+            let preferredStart = periods.first?.start ?? lapStartCandidate.first(where: { $0.0 >= 2 })?.1
                 ?? lapStartCandidate.first?.1
                 ?? fullStart
             let windowStart = min(preferredStart, max(fullStart, fullEnd.addingTimeInterval(-initialSpan)))
@@ -552,6 +558,7 @@ public final class LiveTelemetryStore: TelemetryStore {
             laps = fetchedLaps
             stints = fetchedStints
             pitStops = fetchedPits
+            qualifyingPeriods = periods
             raceControl = fetchedRC
             retirementTimes = OpenF1Result.retirementTimes(results: results, laps: fetchedLaps, messages: fetchedRC)
             rebuildPositionFallbackIndex()
@@ -780,7 +787,8 @@ public final class LiveTelemetryStore: TelemetryStore {
             ringBuffer: ringBuffer,
             positionHistory: positionHistory,
             replayIntervals: replayIntervals,
-            retirementTimes: retirementTimes
+            retirementTimes: retirementTimes,
+            qualifying: qualifyingPeriods.last { $0.start <= target } ?? qualifyingPeriods.first
         )
     }
 

@@ -506,7 +506,7 @@ private struct TimingTowerContainer: View {
                 .buttonStyle(.bordered)
                 .hoverEffect(.highlight)
                 .popover(isPresented: $showingGraphPicker) {
-                    GraphPickerPopoverView { kind in
+                    GraphPickerPopoverView(session: store.selectedSession) { kind in
                         showingGraphPicker = false
                         openWindow(id: PitWallConstants.graphsWindowID, value: kind)
                     }
@@ -712,14 +712,19 @@ private struct RaceTimingSyncControls: View {
     var body: some View {
         HStack(spacing: 8) {
             Button {
-                match(1, lightsOut: true)
+                if store.selectedSession?.isQualifying == true {
+                    feedback = nil
+                    showingOptions = true
+                } else {
+                    match(1, lightsOut: true)
+                }
             } label: {
-                Label(confirmation == nil ? "Lights Out" : "Saved",
+                Label(confirmation == nil ? (store.selectedSession?.isQualifying == true ? "Quali Sync" : "Lights Out") : "Saved",
                       systemImage: confirmation == nil ? "flag.fill" : "checkmark.circle.fill")
                     .labelStyle(.titleAndIcon)
             }
             .tint(confirmation == nil ? nil : Color.green)
-            .help("Align lap 1 with the current Main Feed time")
+            .help(store.selectedSession?.isQualifying == true ? "Match a qualifying clock" : "Align lap 1 with the current Main Feed time")
             .task(id: confirmation) {
                 guard let current = confirmation else { return }
                 try? await Task.sleep(for: .seconds(3))
@@ -739,13 +744,34 @@ private struct RaceTimingSyncControls: View {
                         Text("\(String(race.year)) · \(race.circuitShortName) · \(race.sessionName)")
                             .font(.subheadline.bold())
                     }
-                    Text(feedback ?? "Pause the Main Feed at lights out or when the leader starts a lap.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Stepper("Lap \(lap)", value: $lap, in: 1...max(1, store.timingSnapshot.totalLaps))
-                        Button("Match Lap") { match(lap) }
+                    if store.selectedSession?.isQualifying == true {
+                        Text(feedback ?? "Pause the Main Feed when the qualifying clock starts or reaches zero. Match the same period below.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ForEach(store.qualifyingPeriods, id: \.name) { period in
+                            HStack {
+                                Text(period.name).bold()
+                                Spacer()
+                                Button(period.scheduledFallback ? "Scheduled start" : "Start") {
+                                    align(period.start, label: "\(period.name) start", confirm: true)
+                                }
+                                if let finish = period.finish {
+                                    Button("0:00") {
+                                        align(finish, label: "\(period.name) finish", confirm: true)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Text(feedback ?? "Pause the Main Feed at lights out or when the leader starts a lap.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Stepper("Lap \(lap)", value: $lap, in: 1...max(1, store.timingSnapshot.totalLaps))
+                            Button("Match Lap") { match(lap) }
+                        }
                     }
                     Divider()
                     HStack {
@@ -785,14 +811,19 @@ private struct RaceTimingSyncControls: View {
 
     private func match(_ number: Int, lightsOut: Bool = false) {
         confirmation = nil
-        guard let key = store.selectedSession?.sessionKey, key == coordinator.activeSession?.sessionKey,
-              store.syncClock.playbackMode == .replay(sessionKey: key) else {
-            feedback = "Wait for this race to finish loading"
+        guard let start = store.lapStartTimestamp(for: number) else {
+            feedback = "Lap \(number) has no recorded start time"
             showingOptions = true
             return
         }
-        guard let start = store.lapStartTimestamp(for: number) else {
-            feedback = "Lap \(number) has no recorded start time"
+        align(start, label: "Lap \(number)", confirm: lightsOut)
+    }
+
+    private func align(_ start: Date, label: String, confirm: Bool) {
+        confirmation = nil
+        guard let key = store.selectedSession?.sessionKey, key == coordinator.activeSession?.sessionKey,
+              store.syncClock.playbackMode == .replay(sessionKey: key) else {
+            feedback = "Wait for this session to finish loading"
             showingOptions = true
             return
         }
@@ -801,7 +832,7 @@ private struct RaceTimingSyncControls: View {
             showingOptions = true
             return
         }
-        feedback = "Lap \(number) aligned to the Main Feed"
-        if lightsOut { confirmation = UUID() }
+        feedback = "\(label) aligned to the Main Feed"
+        if confirm { confirmation = UUID() }
     }
 }

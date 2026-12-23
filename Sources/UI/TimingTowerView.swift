@@ -4,6 +4,7 @@ import SwiftUI
 private enum TimingGapMode: String, CaseIterable, Identifiable {
     case gap = "GAP"
     case interval = "INT"
+    case best = "BEST"
 
     var id: String { rawValue }
 }
@@ -15,7 +16,10 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
     private let onOpenInspector: ((Int) -> Void)?
     private let onOpenOnboard: ((DriverInfo) -> Void)?
 
-    @State private var gapMode: TimingGapMode = .gap
+    @State private var raceMode: TimingGapMode = .gap
+    @State private var qualifyingMode: TimingGapMode = .best
+    private var isQualifying: Bool { store.selectedSession?.isQualifying == true }
+    private var gapMode: TimingGapMode { isQualifying ? qualifyingMode : raceMode }
 
     public init(
         store: Store,
@@ -145,7 +149,11 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
 
                 Spacer(minLength: 8)
 
-                lapCounterPill(lap: snapshot.lapNumber, total: snapshot.totalLaps)
+                if isQualifying {
+                    Text(snapshot.qualifyingPhase ?? "QUALIFYING").font(.race(15))
+                } else {
+                    lapCounterPill(lap: snapshot.lapNumber, total: snapshot.totalLaps)
+                }
             }
 
             HStack(spacing: 8) {
@@ -327,11 +335,11 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
 
     private var gapToggle: some View {
         HStack(spacing: 2) {
-            ForEach(TimingGapMode.allCases) { mode in
+            ForEach(isQualifying ? [TimingGapMode.best, .gap] : [.gap, .interval]) { mode in
                 let isSelected = gapMode == mode
                 Button {
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                        gapMode = mode
+                        if isQualifying { qualifyingMode = mode } else { raceMode = mode }
                     }
                 } label: {
                     Text(mode.rawValue)
@@ -348,7 +356,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 }
                 .buttonStyle(.plain)
                 .hoverEffect(.highlight)
-                .accessibilityLabel(mode == .gap ? "Gap to leader" : "Interval to car ahead")
+                .accessibilityLabel(mode == .best ? "Best lap" : (mode == .gap ? "Gap to leader" : "Interval to car ahead"))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -467,6 +475,8 @@ private struct TimingTowerRow: View {
     private var timingReadout: String {
         if entry.isRetired { return "OUT" }
         switch gapMode {
+        case .best:
+            return entry.bestLapTime.map { TimingFormatter.formatLapTime($0) } ?? "—"
         case .gap:
             return entry.gapToLeader
         case .interval:
@@ -667,7 +677,7 @@ private struct TimingTowerRow: View {
         if let team = driver?.teamName, !team.isEmpty { name += ", " + team }
         if entry.isRetired { return "Position \(entry.position), \(name), out" }
         let finishSuffix = entry.isFinished ? ", finished" : ""
-        let gapDesc = gapMode == .gap ? "gap \(timingReadout)" : "interval \(timingReadout)"
+        let gapDesc = "\(gapMode == .best ? "best lap" : gapMode == .gap ? "gap" : "interval") \(timingReadout)"
         let tireDesc = tire.map { "\($0.compound.label), \($0.ageLaps) laps" } ?? "unknown tire"
         return "Position \(entry.position), \(name), \(gapDesc), \(tireDesc)\(finishSuffix)"
     }

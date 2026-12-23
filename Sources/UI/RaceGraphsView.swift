@@ -5,9 +5,11 @@ import SwiftUI
 /// Compact picker popover listing each standalone graph window option.
 @MainActor
 public struct GraphPickerPopoverView: View {
+    private let session: SessionSummary?
     private let onSelect: (RaceGraphKind) -> Void
 
-    public init(onSelect: @escaping (RaceGraphKind) -> Void) {
+    public init(session: SessionSummary? = nil, onSelect: @escaping (RaceGraphKind) -> Void) {
+        self.session = session
         self.onSelect = onSelect
     }
 
@@ -21,7 +23,7 @@ public struct GraphPickerPopoverView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 2)
 
-            ForEach(RaceGraphKind.allCases) { kind in
+            ForEach(RaceGraphKind.available(for: session)) { kind in
                 Button {
                     onSelect(kind)
                 } label: {
@@ -75,6 +77,7 @@ public struct RaceGraphWindowView<Store: TelemetryStore>: View {
     private let store: Store
     private let kind: RaceGraphKind
 
+    @Environment(\.dismissWindow) private var dismissWindow
     @State private var traceBaseline: RaceTraceBaseline = .referencePace
     @State private var selectedChartDrivers: Set<Int> = []
     @State private var hasInitializedChartDrivers: Bool = false
@@ -143,8 +146,18 @@ public struct RaceGraphWindowView<Store: TelemetryStore>: View {
     }
 
     public var body: some View {
+        if RaceGraphKind.available(for: store.selectedSession).contains(kind) {
+            graphContent
+        } else {
+            Color.clear.onAppear {
+                dismissWindow(id: PitWallConstants.graphsWindowID, value: kind)
+            }
+        }
+    }
+
+    private var graphContent: some View {
         let minSize = Self.minimumSize(for: kind)
-        Group {
+        return Group {
             switch kind {
             case .circleOfDoom:
                 CircleOfDoomPanel(

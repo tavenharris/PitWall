@@ -151,19 +151,11 @@ private final class CockpitModel {
     // bodywork and the rear flap have independent pivots and materials.
     func loadCar() async {
         guard !loaded else { return }
-        let roles = ["Livery", "Carbon", "Black", "Accent", "Rain", "Flap"]
-        let wheels = (3...6).flatMap { n in ["Tire","Rim","Band","Hub"].map { "Axle\(n)" + $0 } }
-        let asset = try? await Entity(named: "PitWallFormula.usdz")
-        var meshes: [String: MeshResource] = [:]
-        for name in roles + wheels {
-            guard let mesh = asset?.findEntity(named: name)?.components[ModelComponent.self]?.mesh else {
-                print("Cockpit mesh missing: \(name). Using built-in car.")
-                car.scale = V(repeating: 0.78)
-                buildCar()
-                loaded = true
-                return
-            }
-            meshes[name] = mesh
+        guard let meshes = await FormulaCarAsset.loadParts() else {
+            car.scale = V(repeating: 0.78)
+            buildCar()
+            loaded = true
+            return
         }
         loaded = true
         car.scale = V(repeating: 37)
@@ -176,7 +168,7 @@ private final class CockpitModel {
         part(body, .generateSphere(radius: 0.155), [0,0.79,-0.22], white)
         box(body, [0.28,0.09,0.12], [0,0.81,-0.33], carbon, radius: 0.04)
         body.addChild(flap)
-        flap.position = [0,0.895,2.60]
+        flap.position = FormulaCarAsset.flapPivot
         part(flap, meshes["Flap"]!, .zero)
 
         for n in 3...6 {
@@ -184,7 +176,7 @@ private final class CockpitModel {
             let side: Float = n.isMultiple(of: 2) ? 1 : -1
             let axle = Entity()
             car.addChild(axle)
-            axle.position = [side * (front ? 0.8 : 0.76), front ? 0.34 : 0.36, front ? -1.34 : 1.69]
+            axle.position = FormulaCarAsset.axlePosition(n)
             if front { steering.append(axle) }
             let wheel = Entity()
             axle.addChild(wheel)
@@ -298,7 +290,7 @@ private final class CockpitModel {
         let pitch = simd_quatf(angle: max(-0.031, min(0.024, motion.forwardG * 0.011)), axis: x)
         let roll = simd_quatf(angle: -motion.leftG * 0.009, axis: z)
         body.orientation = simd_slerp(body.orientation, pitch * roll, blend)
-        let angle: Float = motion.wingOpen ? 0 : -0.54
+        let angle: Float = motion.wingOpen ? 0 : FormulaCarAsset.closedAngle
         flap.orientation = simd_slerp(flap.orientation, simd_quatf(angle: angle, axis: x), blend)
         var force = V(motion.leftG,0,motion.forwardG)
         force *= 25 / max(5, simd_length(force))

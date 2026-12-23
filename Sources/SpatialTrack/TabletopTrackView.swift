@@ -254,8 +254,7 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
     }
 
     private var visibleDrivers: [DriverInfo] {
-        let retired = Set(store.timingSnapshot.positions.filter(\.isRetired).map(\.driverNumber))
-        return store.drivers.filter { !retired.contains($0.driverNumber) }
+        store.timingSnapshot.mapDrivers(from: store.drivers)
     }
 
     public var body: some View {
@@ -266,6 +265,7 @@ public struct TabletopTrackView<Store: TelemetryStore>: View {
 
     private func trackScene(in volumeFrame: Rect3D) -> some View {
         RealityView { content in
+            await FormulaCarAsset.prepareMapMesh()
             controller.updateVolumeBounds(content.convert(volumeFrame, from: .local, to: .scene))
             CarTelemetrySystem.registerIfNeeded()
             wireProvider(to: store)

@@ -47,6 +47,103 @@ struct OpenF1Result: Decodable, Sendable {
     }
 }
 
+public struct QualifyingPeriod: Sendable {
+    public let name: String
+    public let start: Date
+    public let finish: Date?
+    public let scheduledFallback: Bool
+
+    let participants: Set<Int>?
+
+    static func periods(
+        messages: [OpenF1RaceControl], scheduledStart: Date, sprint: Bool, laps: [OpenF1Lap] = []
+    ) -> [Self] {
+        let prefix = sprint ? "SQ" : "Q"
+        var periods: [Self] = []
+        var start: Date?
+        var fallback = false
+        func appendPeriod(ending end: Date?) {
+            guard let start else { return }
+            // Build each replay roster once, including out laps and deleted laps.
+            // A driver waiting in the garage still belongs to this period.
+            let roster = Set(laps.compactMap { lap -> Int? in
+                guard let date = lap.dateStart, date >= start, date < (end ?? .distantFuture) else { return nil }
+                return lap.driverNumber
+            })
+            periods.append(Self(name: prefix + String(periods.count + 1), start: start,
+                                finish: end, scheduledFallback: fallback,
+                                participants: roster.isEmpty ? nil : roster))
+        }
+        for event in messages.sorted(by: { $0.date < $1.date }) {
+            guard periods.count < 3 else { break }
+            let text = event.message?.uppercased()
+            // A green light after a red flag resumes the same period.
+            if text == "SESSION STARTED" || text == "GREEN LIGHT - PIT EXIT OPEN" {
+                if start == nil { start = event.date }
+            } else if text == "SESSION FINISHED" || event.flag?.uppercased() == "CHEQUERED" {
+                if start == nil, periods.isEmpty, event.date > scheduledStart {
+                    start = scheduledStart
+                    fallback = true
+                }
+                appendPeriod(ending: event.date)
+                start = nil
+                fallback = false
+            }
+        }
+        if start == nil && periods.isEmpty {
+            start = scheduledStart
+            fallback = true
+        }
+        appendPeriod(ending: nil)
+        return periods
+    }
+
+    func hasFinished(
+        driver: Int, laps: [OpenF1Lap], at timestamp: Date, personalBest: TimeInterval?,
+        estimatedLapSeconds: TimeInterval, inPit: Bool
+    ) -> Bool {
+        guard let finish, timestamp >= finish, participants?.contains(driver) != false,
+              !laps.isEmpty else { return false }
+
+        // Starting a cooldown lap proves the driver crossed the line. Its own
+        // duration must never postpone or undo the flag for the flying lap.
+        if laps.contains(where: { ($0.dateStart ?? .distantPast) >= finish && $0.isPitOutLap != true }) {
+            return true
+        }
+        guard let lap = laps.last(where: { ($0.dateStart ?? .distantFuture) < finish }),
+              let start = lap.dateStart else { return false }
+        if inPit { return true }
+        // Pit-out durations can include time spent in the garage.
+        if lap.isPitOutLap != true, let duration = lap.lapDuration, duration.isFinite, duration > 0 {
+            return timestamp >= start.addingTimeInterval(duration)
+        }
+        if let s1 = lap.durationSector1, let s2 = lap.durationSector2, let s3 = lap.durationSector3,
+           s1 > 0, s2 > 0, s3 > 0 {
+            return timestamp >= start.addingTimeInterval(s1 + s2 + s3)
+        }
+        // Missing final split and no following lap (e.g. HAD, Las Vegas Q3).
+        // Estimate only the badge. Never award an estimated time on the board.
+        let pace = personalBest ?? estimatedLapSeconds
+        let known = [lap.durationSector1, lap.durationSector2, lap.durationSector3]
+            .compactMap { $0 }.filter { $0 > 0 }.reduce(0, +)
+        return timestamp >= start.addingTimeInterval(max(pace, known))
+    }
+
+    // FIA lap numbers can differ from OpenF1. Match the driver's published time instead.
+    func deletedTimes(in messages: [OpenF1RaceControl], at timestamp: Date) -> [Int: Set<Int>] {
+        var deleted: [Int: Set<Int>] = [:]
+        for event in messages.filter({ $0.date >= start && $0.date <= timestamp }).sorted(by: { $0.date < $1.date }) {
+            guard let match = event.message?.firstMatch(of: /CAR\s+(\d+).*?TIME (\d+):(\d\d)\.(\d{3}) (DELETED|REINSTATED)/),
+                  let driver = Int(match.1), let minutes = Int(match.2),
+                  let seconds = Int(match.3), let ms = Int(match.4) else { continue }
+            let time = (minutes * 60 + seconds) * 1000 + ms
+            if match.5 == "DELETED" { deleted[driver, default: []].insert(time) }
+            else { deleted[driver]?.remove(time) }
+        }
+        return deleted
+    }
+}
+
 /// Builds a rich `TimingSnapshot` at any playback or live timestamp from OpenF1 streams,
 /// circuit centerline geometry, and the interpolated `TelemetryRingBuffer`.
 public enum TimingSnapshotBuilder: Sendable {
@@ -111,6 +208,7 @@ public enum TimingSnapshotBuilder: Sendable {
         positionHistory: [OpenF1Position] = [],
         replayIntervals: ReplayIntervals? = nil,
         retirementTimes: [Int: Date] = [:],
+        qualifying: QualifyingPeriod? = nil,
         totalLapsOverride: Int? = nil,
         maxMessages: Int = 20
     ) -> TimingSnapshot {
@@ -127,6 +225,7 @@ public enum TimingSnapshotBuilder: Sendable {
             if let start = lap.dateStart, start > timestamp {
                 continue
             }
+            if let qualifying, (lap.dateStart ?? .distantPast) < qualifying.start { continue }
             lapsByDriver[lap.driverNumber, default: []].append(lap)
         }
 
@@ -143,6 +242,8 @@ public enum TimingSnapshotBuilder: Sendable {
         var personalBestS3: [Int: TimeInterval] = [:]
         var personalBestLap: [Int: TimeInterval] = [:]
 
+        let deleted = qualifying?.deletedTimes(in: raceControl, at: timestamp) ?? [:]
+        var lastLapTimes: [Int: TimeInterval] = [:]
         for (driverNumber, driverLaps) in lapsByDriver {
             for lap in driverLaps {
                 if let s1 = lap.durationSector1, s1 > 0 {
@@ -158,6 +259,15 @@ public enum TimingSnapshotBuilder: Sendable {
                     personalBestS3[driverNumber] = minOpt(personalBestS3[driverNumber], s3)
                 }
                 if let lapDur = lap.lapDuration, lapDur > 0 {
+                    if let qualifying {
+                        guard lap.isPitOutLap != true, let start = lap.dateStart,
+                              start < (qualifying.finish ?? .distantFuture),
+                              start.addingTimeInterval(lapDur) <= timestamp,
+                              lapDur.isFinite, lapDur < 86400,
+                              deleted[driverNumber]?.contains(Int((lapDur * 1000).rounded())) != true
+                        else { continue }
+                    }
+                    lastLapTimes[driverNumber] = lapDur
                     personalBestLap[driverNumber] = minOpt(personalBestLap[driverNumber], lapDur)
                 }
             }
@@ -276,7 +386,7 @@ public enum TimingSnapshotBuilder: Sendable {
                 progressScore = -1.0
             }
 
-            let lastLapTime = driverLaps.last(where: { ($0.lapDuration ?? 0) > 0 })?.lapDuration
+            let lastLapTime = lastLapTimes[driverNumber]
             let pitOutNow = (activeLap?.isPitOutLap == true) &&
                 (activeLap?.dateStart.map { timestamp.timeIntervalSince($0) < 12.0 } ?? false)
             let isInPit = driversCurrentlyInPit.contains(driverNumber) || pitOutNow
@@ -306,6 +416,11 @@ public enum TimingSnapshotBuilder: Sendable {
             let left = latest[lhs.driverNumber]?.position ?? Int.max
             let right = latest[rhs.driverNumber]?.position ?? Int.max
             if left != right { return left < right }
+            if qualifying != nil {
+                let a = lhs.bestLapTime ?? .infinity
+                let b = rhs.bestLapTime ?? .infinity
+                return a == b ? lhs.driverNumber < rhs.driverNumber : a < b
+            }
             if lhs.hasLapOrTrackData != rhs.hasLapOrTrackData {
                 return lhs.hasLapOrTrackData && !rhs.hasLapOrTrackData
             }
@@ -331,6 +446,7 @@ public enum TimingSnapshotBuilder: Sendable {
         var intervals: [Int: TimeInterval?] = [:]
         intervals.reserveCapacity(sortedRecords.count)
 
+        let fastest = personalBestLap.values.min()
         let leaderProgress = sortedRecords.first?.progressScore ?? 0
 
         for (index, record) in sortedRecords.enumerated() {
@@ -339,7 +455,16 @@ public enum TimingSnapshotBuilder: Sendable {
             let intervalText: String
             let intervalSeconds: TimeInterval?
 
-            if index == 0 {
+            if qualifying != nil {
+                if let best = record.bestLapTime, let fastest {
+                    gapText = best == fastest ? TimingFormatter.formatLapTime(best)
+                        : TimingFormatter.formatInterval(best - fastest)
+                } else {
+                    gapText = "—"
+                }
+                intervalText = "—"
+                intervalSeconds = nil
+            } else if index == 0 {
                 gapText = "LEADER"
                 intervalText = "—"
                 intervalSeconds = nil
@@ -383,8 +508,16 @@ public enum TimingSnapshotBuilder: Sendable {
 
             let isRetired = retirementTimes[record.driverNumber].map { $0 <= timestamp } ?? false
             let isFinished: Bool = {
-                guard !isRetired, let chequeredAt else { return false }
+                guard !isRetired else { return false }
                 let allDriverLaps = lapsByDriver[record.driverNumber] ?? []
+                if let qualifying {
+                    return qualifying.hasFinished(
+                        driver: record.driverNumber, laps: allDriverLaps, at: timestamp,
+                        personalBest: record.bestLapTime, estimatedLapSeconds: estimatedLapSeconds,
+                        inPit: driversCurrentlyInPit.contains(record.driverNumber)
+                    )
+                }
+                guard let chequeredAt else { return false }
                 // Check whether the driver completed a lap at or after the chequered flag fell.
                 for lap in allDriverLaps.reversed() {
                     guard let start = lap.dateStart else { continue }
@@ -406,7 +539,7 @@ public enum TimingSnapshotBuilder: Sendable {
                         break
                     }
                 }
-                // Qualifying drivers waiting in the garage are finished once the chequered flag falls.
+                // Drivers waiting in the garage are finished once the chequered flag falls.
                 if record.isInPit && timestamp >= chequeredAt {
                     return true
                 }
@@ -435,6 +568,8 @@ public enum TimingSnapshotBuilder: Sendable {
         let totalLaps = totalLapsOverride ?? max(globalCurrentLap, max(maxLapInDataset, maxStintLapEnd))
 
         return TimingSnapshot(
+            qualifyingPhase: qualifying?.name,
+            qualifyingParticipants: qualifying?.participants,
             timestamp: timestamp,
             lapNumber: globalCurrentLap,
             totalLaps: totalLaps,

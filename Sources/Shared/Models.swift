@@ -455,6 +455,16 @@ public struct RaceControlMessage: Codable, Hashable, Sendable, Identifiable {
 // MARK: - Timing Snapshot
 
 public struct TimingSnapshot: Codable, Hashable, Sendable {
+    public let qualifyingPhase: String?
+    public let qualifyingParticipants: Set<Int>?
+
+    public func mapDrivers(from drivers: [DriverInfo]) -> [DriverInfo] {
+        let retired = Set(positions.lazy.filter(\.isRetired).map(\.driverNumber))
+        return drivers.filter {
+            !retired.contains($0.driverNumber) && (qualifyingParticipants?.contains($0.driverNumber) ?? true)
+        }
+    }
+
     public let timestamp: Date
     public let lapNumber: Int
     public let totalLaps: Int
@@ -476,6 +486,8 @@ public struct TimingSnapshot: Codable, Hashable, Sendable {
     public let activeMessages: [RaceControlMessage]
 
     public init(
+        qualifyingPhase: String? = nil,
+        qualifyingParticipants: Set<Int>? = nil,
         timestamp: Date = .distantPast,
         lapNumber: Int = 0,
         totalLaps: Int = 0,
@@ -488,6 +500,8 @@ public struct TimingSnapshot: Codable, Hashable, Sendable {
         sectorFlags: [Int: TrackFlagStatus] = [:],
         activeMessages: [RaceControlMessage] = []
     ) {
+        self.qualifyingPhase = qualifyingPhase
+        self.qualifyingParticipants = qualifyingParticipants
         self.timestamp = timestamp
         self.lapNumber = lapNumber
         self.totalLaps = totalLaps
@@ -585,6 +599,12 @@ public struct SyncClockState: Codable, Hashable, Sendable {
 // MARK: - Sessions
 
 public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
+    public var isQualifying: Bool {
+        [sessionType, sessionName].contains {
+            $0.localizedCaseInsensitiveContains("qualifying") || $0.localizedCaseInsensitiveContains("shootout")
+        }
+    }
+
     public var id: Int { sessionKey }
     public let sessionKey: Int
     public let meetingKey: Int
