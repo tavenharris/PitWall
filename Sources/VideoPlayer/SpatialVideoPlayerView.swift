@@ -1,6 +1,7 @@
 import AVKit
 import Foundation
 import os
+import PitWallDataEngine
 import PitWallShared
 import SwiftUI
 
@@ -13,6 +14,7 @@ public struct SpatialVideoPlayerView: View {
     public let drivers: [DriverInfo]
     public let syncCoordinator: PlaybackSyncCoordinator?
     public let isMasterFeed: Bool
+    public let catalogClient: F1TVCatalogClient
     public let onSyncTimestamp: ((Date) -> Void)?
     public let onSyncVideoOffset: ((Date?, TimeInterval) -> String?)?
     public let onSpawnFeed: ((VideoFeedConfig) -> Void)?
@@ -23,6 +25,12 @@ public struct SpatialVideoPlayerView: View {
     @State private var avBackend: AVPlayerFallbackBackend
     @State private var backendMode: VideoBackendMode
     @State private var activeURL: URL
+    @State private var resolvedSourcePageURL: URL?
+    @State private var isResolvingNativeStream: Bool = false
+    @State private var needsF1TVSignIn: Bool = false
+    @State private var forceWebViewFallback: Bool = false
+    @State private var didAutoFallbackForError: Bool = false
+    @State private var showLoginSheet: Bool = false
     @State private var showTestPatternPlaceholder: Bool
     @State private var placeholderElapsed: TimeInterval = 0
     @State private var placeholderIsPlaying: Bool = true
@@ -47,6 +55,7 @@ public struct SpatialVideoPlayerView: View {
         drivers: [DriverInfo] = [],
         syncCoordinator: PlaybackSyncCoordinator? = nil,
         isMasterFeed: Bool = false,
+        catalogClient: F1TVCatalogClient = F1TVCatalogClient(),
         onSyncTimestamp: ((Date) -> Void)? = nil,
         onSyncVideoOffset: ((Date?, TimeInterval) -> String?)? = nil,
         onSpawnFeed: ((VideoFeedConfig) -> Void)? = nil
@@ -55,6 +64,7 @@ public struct SpatialVideoPlayerView: View {
         self.drivers = drivers
         self.syncCoordinator = syncCoordinator
         self.isMasterFeed = isMasterFeed
+        self.catalogClient = catalogClient
         self.onSyncTimestamp = onSyncTimestamp
         self.onSyncVideoOffset = onSyncVideoOffset
         self.onSpawnFeed = onSpawnFeed
@@ -66,6 +76,7 @@ public struct SpatialVideoPlayerView: View {
         _avBackend = State(initialValue: AVPlayerFallbackBackend(initialMuted: config.isMuted))
         _backendMode = State(initialValue: recommendedMode)
         _activeURL = State(initialValue: config.url)
+        _resolvedSourcePageURL = State(initialValue: PlaybackSyncCoordinator.isDirectF1TVDetailURL(config.url) ? config.url : nil)
         _showTestPatternPlaceholder = State(initialValue: shouldStartPlaceholder)
         _placeholderIsMuted = State(initialValue: config.isMuted)
     }
@@ -173,6 +184,16 @@ public struct SpatialVideoPlayerView: View {
         .sheet(isPresented: $isEditingURL) {
             customURLSheet
         }
+        .sheet(isPresented: $showLoginSheet) {
+            F1TVLoginSheetView {
+                forceWebViewFallback = false
+                needsF1TVSignIn = false
+                didAutoFallbackForError = false
+                if let pageURL = resolvedSourcePageURL ?? (PlaybackSyncCoordinator.isDirectF1TVDetailURL(activeURL) ? activeURL : nil) {
+                    Task { await attemptNativeF1TVStream(from: pageURL) }
+                }
+            }
+        }
         .task(id: showTestPatternPlaceholder && placeholderIsPlaying) {
             guard showTestPatternPlaceholder && placeholderIsPlaying else { return }
             while !Task.isCancelled {
@@ -181,10 +202,33 @@ public struct SpatialVideoPlayerView: View {
             }
         }
         .onAppear {
-            if !showTestPatternPlaceholder && backendMode == .avPlayer && avBackend.currentURL == nil && VideoStreamURLClassifier.isDirectMediaURL(activeURL) {
-                sessionAnchorDate = Date()
-                avBackend.load(url: activeURL)
+            if !showTestPatternPlaceholder {
+                if PlaybackSyncCoordinator.isDirectF1TVDetailURL(activeURL) && !forceWebViewFallback {
+                    Task { await attemptNativeF1TVStream(from: activeURL) }
+                } else if backendMode == .avPlayer && avBackend.currentURL == nil && VideoStreamURLClassifier.isDirectMediaURL(activeURL) {
+                    sessionAnchorDate = Date()
+                    avBackend.load(url: activeURL)
+                }
             }
+        }
+        .onChange(of: avBackend.isPlaying) { _, nowPlaying in
+            if backendMode == .avPlayer {
+                if nowPlaying && !isMasterFeed && !hasPerformedInitialFollowerSnap {
+                    snapFollowerToMasterIfNeeded()
+                }
+                handleBackendStateTick()
+            }
+        }
+        .onChange(of: avBackend.errorDescription) { _, err in
+            guard let err, backendMode == .avPlayer, !didAutoFallbackForError, let pageURL = resolvedSourcePageURL else { return }
+            didAutoFallbackForError = true
+            videoSyncLogger.warning("Native AVPlayer failed (\(err, privacy: .public)); falling back to WebView for \(pageURL.absoluteString, privacy: .public)")
+            forceWebViewFallback = true
+            backendMode = .webView
+            activeURL = pageURL
+            webBackend.isMuted = isMuted
+            webBackend.load(url: pageURL)
+            showSyncToast("Using WebView fallback (DRM / codec)")
         }
         .onChange(of: webBackend.stateUpdateTick) { _, _ in
             handleBackendStateTick()
@@ -194,16 +238,14 @@ public struct SpatialVideoPlayerView: View {
                 handleBackendStateTick()
             }
         }
-        .onChange(of: avBackend.isPlaying) { _, _ in
-            if backendMode == .avPlayer {
-                handleBackendStateTick()
-            }
-        }
         .onChange(of: syncCoordinator?.activeRaceLoadGeneration ?? 0) { _, _ in
             guard isMasterFeed, let coordinator = syncCoordinator else { return }
             let targetURL = coordinator.activeRaceVideoURL
-            if targetURL != activeURL {
+            if targetURL != (resolvedSourcePageURL ?? activeURL) {
                 videoSyncLogger.notice("Master World Feed switching to newly selected race URL: \(targetURL.absoluteString, privacy: .public)")
+                forceWebViewFallback = false
+                didAutoFallbackForError = false
+                needsF1TVSignIn = false
                 loadURL(targetURL)
             }
         }
@@ -246,6 +288,20 @@ public struct SpatialVideoPlayerView: View {
                 onLoadSampleHLS: { loadURL(VideoStreamURLClassifier.sampleHLSStreamURL, forceMode: .avPlayer) },
                 onEditURL: openURLEditor
             )
+        } else if isResolvingNativeStream {
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.large)
+                Text("Loading direct native AVPlayer stream…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(config.title)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if needsF1TVSignIn && !forceWebViewFallback {
+            f1TVSignInPrompt
         } else {
             switch backendMode {
             case .webView:
@@ -276,6 +332,50 @@ public struct SpatialVideoPlayerView: View {
                 }
             }
         }
+    }
+
+    private var f1TVSignInPrompt: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "play.tv.fill")
+                .font(.system(size: 38, weight: .semibold))
+                .foregroundStyle(accentColor)
+
+            VStack(spacing: 6) {
+                Text("Sign in for Native AVPlayer")
+                    .font(.headline)
+                Text("Sign into F1 TV once via the login sheet so PitWall can stream World Feed and every driver onboard directly in Apple's native AVPlayer — no heavy web pages in the background.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 440)
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    showLoginSheet = true
+                } label: {
+                    Label("Sign in to F1 TV", systemImage: "person.badge.key.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accentColor)
+
+                Button {
+                    forceWebViewFallback = true
+                    needsF1TVSignIn = false
+                    backendMode = .webView
+                    if let pageURL = resolvedSourcePageURL {
+                        activeURL = pageURL
+                    }
+                    webBackend.isMuted = isMuted
+                    webBackend.load(url: activeURL)
+                } label: {
+                    Label("Use WebView", systemImage: "globe")
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Floating Chrome
@@ -479,17 +579,19 @@ public struct SpatialVideoPlayerView: View {
             Divider()
                 .frame(height: 22)
 
-            Picker("Backend", selection: Binding(
-                get: { backendMode },
-                set: { switchBackend(to: $0) }
-            )) {
-                ForEach(VideoBackendMode.allCases) { mode in
-                    Text(mode.shortLabel).tag(mode)
+            if VideoStreamURLClassifier.isDirectMediaURL(activeURL) || backendMode == .avPlayer {
+                Picker("Backend", selection: Binding(
+                    get: { backendMode },
+                    set: { switchBackend(to: $0) }
+                )) {
+                    ForEach(VideoBackendMode.allCases) { mode in
+                        Text(mode.shortLabel).tag(mode)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .frame(width: 112)
+                .help("Switch between WebView and AVPlayer backends")
             }
-            .pickerStyle(.segmented)
-            .frame(width: 112)
-            .help("Switch between WebView and AVPlayer backends")
 
             Button {
                 openURLEditor()
@@ -716,16 +818,27 @@ public struct SpatialVideoPlayerView: View {
     }
 
     private func loadURL(_ url: URL, forceMode: VideoBackendMode? = nil) {
-        let targetMode = forceMode ?? (VideoStreamURLClassifier.isDirectMediaURL(url) ? .avPlayer : .webView)
-        let currentMuted = isMuted
-
         webBackend.pause()
         avBackend.pause()
-
         showTestPatternPlaceholder = false
+        sessionAnchorDate = Date()
+
+        // Prefer native AVPlayer automatically for F1 TV detail race URLs when signed in.
+        if forceMode == nil && !forceWebViewFallback && PlaybackSyncCoordinator.isDirectF1TVDetailURL(url) {
+            resolvedSourcePageURL = url
+            activeURL = url
+            hasPerformedInitialFollowerSnap = false
+            Task { await attemptNativeF1TVStream(from: url) }
+            return
+        }
+
+        let targetMode = forceMode ?? (VideoStreamURLClassifier.isDirectMediaURL(url) ? .avPlayer : .webView)
+        let currentMuted = isMuted
+        resolvedSourcePageURL = PlaybackSyncCoordinator.isDirectF1TVDetailURL(url) ? url : nil
+        needsF1TVSignIn = false
+        isResolvingNativeStream = false
         activeURL = url
         backendMode = targetMode
-        sessionAnchorDate = Date()
 
         switch targetMode {
         case .webView:
@@ -734,6 +847,84 @@ public struct SpatialVideoPlayerView: View {
         case .avPlayer:
             avBackend.isMuted = currentMuted
             avBackend.load(url: url)
+        }
+    }
+
+    @MainActor
+    private func attemptNativeF1TVStream(from detailURL: URL) async {
+        guard let contentId = F1TVCatalogClient.extractContentID(from: detailURL) else {
+            forceWebViewFallback = true
+            backendMode = .webView
+            webBackend.isMuted = isMuted
+            webBackend.load(url: detailURL)
+            return
+        }
+
+        resolvedSourcePageURL = detailURL
+        isResolvingNativeStream = true
+        needsF1TVSignIn = false
+        webBackend.pause()
+        avBackend.pause()
+
+        let auth = F1TVSessionAuth.shared
+        let hasSession = await auth.refreshFromWebCookies()
+        guard hasSession, let token = auth.subscriptionToken else {
+            isResolvingNativeStream = false
+            needsF1TVSignIn = true
+            videoSyncLogger.notice("No F1 TV login-session cookie found; showing sign-in prompt for native AVPlayer.")
+            return
+        }
+
+        let channelMeta = await catalogClient.fetchChannels(contentId: contentId)
+        let selectedChannel = F1TVCatalogClient.selectChannel(
+            for: config.feedType,
+            in: channelMeta.streams,
+            contentId: contentId
+        )
+
+        do {
+            let playable = try await catalogClient.resolvePlayableStream(
+                playbackPath: selectedChannel.playbackPath,
+                ascendonToken: token
+            )
+            videoSyncLogger.notice(
+                "Resolved native HLS stream for \(self.config.feedType.badgeText, privacy: .public) (ch=\(selectedChannel.channelId), type=\(playable.streamType, privacy: .public), host=\(playable.streamURL.host ?? "nil", privacy: .public), ext=\(playable.streamURL.pathExtension, privacy: .public), drm=\(playable.drmType ?? "none", privacy: .public))"
+            )
+            let cookies = await SharedWebDataStoreProvider.shared.dataStore.httpCookieStore.allCookies()
+                .filter { $0.domain.lowercased().contains("formula1.com") }
+            let headers: [String: String] = [
+                "User-Agent": SharedWebDataStoreProvider.desktopSafariUserAgent,
+                "Referer": "https://f1tv.formula1.com/",
+                "Origin": "https://f1tv.formula1.com",
+                "ascendontoken": token
+            ]
+            isResolvingNativeStream = false
+            activeURL = playable.streamURL
+            backendMode = .avPlayer
+            avBackend.isMuted = isMuted
+            avBackend.load(
+                url: playable.streamURL,
+                httpHeaders: headers,
+                cookies: cookies,
+                fairPlayLAURL: playable.laURL,
+                drmToken: playable.drmToken,
+                certificateURL: playable.certificateURL
+            )
+            showSyncToast("Native AV • \(selectedChannel.title)")
+        } catch F1TVCatalogClient.PlaybackError.unauthorized {
+            isResolvingNativeStream = false
+            auth.markUnauthorized()
+            needsF1TVSignIn = true
+            videoSyncLogger.warning("F1 TV ascendontoken unauthorized/expired; prompting re-login.")
+        } catch {
+            isResolvingNativeStream = false
+            forceWebViewFallback = true
+            backendMode = .webView
+            activeURL = detailURL
+            webBackend.isMuted = isMuted
+            webBackend.load(url: detailURL)
+            videoSyncLogger.warning("Direct HLS resolution failed (\(error.localizedDescription, privacy: .public)); falling back to WebView.")
+            showSyncToast("Using WebView fallback")
         }
     }
 
@@ -864,49 +1055,68 @@ public struct SpatialVideoPlayerView: View {
     }
 
     private func triggerTelemetrySync() {
-        if isMasterFeed, let coordinator = syncCoordinator {
-            let cmd = coordinator.triggerManualSyncAll()
-            if let cmd {
-                showSyncToast("Synced All @ \(VideoPlayerTheme.formatClockWithHours(cmd.targetElapsedSeconds))")
+        Task { @MainActor in
+            var liveElapsed = currentPlaybackTime
+            var liveWallClock = currentWallClockTimestamp
+            var liveIsPlaying = isPlaying
+            var liveVideoDetected = showTestPatternPlaceholder
+                || (backendMode == .avPlayer && avBackend.currentURL != nil)
+                || (backendMode == .webView && webBackend.hasActiveVideoElement)
+
+            if backendMode == .webView && !showTestPatternPlaceholder {
+                let fresh = await webBackend.readLiveVideoState()
+                liveVideoDetected = fresh.found
+                liveElapsed = fresh.elapsed
+                liveIsPlaying = fresh.isPlaying
+                liveWallClock = fresh.wallClock
+            }
+
+            if isMasterFeed, let coordinator = syncCoordinator {
+                if liveVideoDetected {
+                    coordinator.publishMasterState(
+                        elapsedSeconds: liveElapsed,
+                        isPlaying: liveIsPlaying,
+                        wallClockTimestamp: liveWallClock,
+                        currentURL: backendMode == .webView ? webBackend.currentURL : activeURL,
+                        hasActiveVideo: true
+                    )
+                }
+                if let cmd = coordinator.triggerManualSyncAll() {
+                    showSyncToast("Synced All @ \(VideoPlayerTheme.formatClockWithHours(cmd.targetElapsedSeconds))")
+                    return
+                }
+            } else if !isMasterFeed, let coordinator = syncCoordinator, coordinator.hasMasterSignal {
+                snapFollowerToMasterIfNeeded()
                 return
             }
-        } else if !isMasterFeed, let coordinator = syncCoordinator, coordinator.hasMasterSignal {
-            snapFollowerToMasterIfNeeded()
-            return
-        }
 
-        let wallClock = currentWallClockTimestamp
-        let elapsed = currentPlaybackTime
-        let videoDetected = showTestPatternPlaceholder
-            || (backendMode == .avPlayer && avBackend.currentURL != nil)
-            || (backendMode == .webView && webBackend.hasActiveVideoElement)
+            videoSyncLogger.notice(
+                "Sync requested | mode=\(self.backendMode.rawValue, privacy: .public) url=\(self.activeURL.absoluteString, privacy: .public) videoDetected=\(liveVideoDetected, privacy: .public) elapsed=\(liveElapsed, format: .fixed(precision: 2)) wallClock=\(liveWallClock?.ISO8601Format() ?? "nil", privacy: .public)"
+            )
 
-        videoSyncLogger.notice(
-            "Sync requested | mode=\(self.backendMode.rawValue, privacy: .public) url=\(self.activeURL.absoluteString, privacy: .public) videoDetected=\(videoDetected, privacy: .public) elapsed=\(elapsed, format: .fixed(precision: 2)) wallClock=\(wallClock?.ISO8601Format() ?? "nil", privacy: .public)"
-        )
+            if let onSyncVideoOffset, let customMessage = onSyncVideoOffset(liveWallClock, liveElapsed) {
+                showSyncToast(customMessage)
+                return
+            }
 
-        if let onSyncVideoOffset, let customMessage = onSyncVideoOffset(wallClock, elapsed) {
-            showSyncToast(customMessage)
-            return
-        }
+            let syncDate: Date
+            let sourceLabel: String
 
-        let syncDate: Date
-        let sourceLabel: String
+            if let liveWallClock {
+                syncDate = liveWallClock
+                sourceLabel = "Synced (Wall-Clock)"
+            } else if !liveVideoDetected {
+                sourceLabel = "No HTML5 video element detected"
+                showSyncToast(sourceLabel)
+                return
+            } else {
+                syncDate = sessionAnchorDate.addingTimeInterval(liveElapsed)
+                sourceLabel = "Synced @ \(VideoPlayerTheme.formatClockWithHours(liveElapsed))"
+            }
 
-        if let wallClock {
-            syncDate = wallClock
-            sourceLabel = "Synced (Wall-Clock)"
-        } else if !videoDetected {
-            sourceLabel = "No HTML5 video element detected"
+            onSyncTimestamp?(syncDate)
             showSyncToast(sourceLabel)
-            return
-        } else {
-            syncDate = sessionAnchorDate.addingTimeInterval(elapsed)
-            sourceLabel = "Synced @ \(VideoPlayerTheme.formatClock(elapsed))"
         }
-
-        onSyncTimestamp?(syncDate)
-        showSyncToast(sourceLabel)
     }
 
     private func showSyncToast(_ message: String) {

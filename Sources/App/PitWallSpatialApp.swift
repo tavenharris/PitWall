@@ -54,6 +54,7 @@ struct PitWallSpatialApp: App {
                 drivers: store.drivers,
                 syncCoordinator: syncCoordinator,
                 isMasterFeed: true,
+                catalogClient: catalogClient,
                 onSyncVideoOffset: { wallClock, elapsed in
                     syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed)
                 }
@@ -120,6 +121,7 @@ struct PitWallSpatialApp: App {
                 drivers: store.drivers,
                 syncCoordinator: syncCoordinator,
                 isMasterFeed: false,
+                catalogClient: catalogClient,
                 onSyncVideoOffset: { wallClock, elapsed in
                     syncTelemetry(wallClock: wallClock, elapsedVideoSeconds: elapsed)
                 }
@@ -212,13 +214,20 @@ struct PitWallSpatialApp: App {
         case .replay:
             let duration = max(activeStore.syncClock.sessionEndTime.timeIntervalSince(activeStore.syncClock.sessionStartTime), 1.0)
             let isDemo = activeStore.selectedSession?.isDemo == true
+            let calibratedOffset: TimeInterval
+            if !isDemo, let key = activeStore.selectedSession?.sessionKey {
+                calibratedOffset = syncCoordinator.videoToTelemetryOffset(for: key)
+            } else {
+                calibratedOffset = 0
+            }
+            let adjustedSeconds = elapsedVideoSeconds + calibratedOffset
             let clampedOffset: TimeInterval
             let labelPrefix: String
-            if isDemo && elapsedVideoSeconds > duration {
-                clampedOffset = max(0, elapsedVideoSeconds).truncatingRemainder(dividingBy: duration)
+            if isDemo && adjustedSeconds > duration {
+                clampedOffset = max(0, adjustedSeconds).truncatingRemainder(dividingBy: duration)
                 labelPrefix = "Demo (2m cap) @"
             } else {
-                clampedOffset = min(max(0, elapsedVideoSeconds), duration)
+                clampedOffset = min(max(0, adjustedSeconds), duration)
                 labelPrefix = "Synced Replay @"
             }
             let target = activeStore.syncClock.sessionStartTime.addingTimeInterval(clampedOffset)
@@ -231,7 +240,7 @@ struct PitWallSpatialApp: App {
             let formatted = totalSec >= 3600
                 ? String(format: "%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
                 : String(format: "%02d:%02d", totalSec / 60, totalSec % 60)
-            appLogger.notice("Aligned replay to video elapsed \(elapsedVideoSeconds, format: .fixed(precision: 2))s -> clamped \(clampedOffset, format: .fixed(precision: 2))s (isDemo=\(isDemo, privacy: .public), duration=\(duration, format: .fixed(precision: 0))s)")
+            appLogger.notice("Aligned replay to video elapsed \(elapsedVideoSeconds, format: .fixed(precision: 2))s (offset=\(calibratedOffset, format: .fixed(precision: 1))s) -> clamped \(clampedOffset, format: .fixed(precision: 2))s (isDemo=\(isDemo, privacy: .public), duration=\(duration, format: .fixed(precision: 0))s)")
             return "\(labelPrefix) \(formatted)"
         }
     }
@@ -246,6 +255,8 @@ private struct RaceHubSceneContainer: View {
     let catalogClient: F1TVCatalogClient
 
     @Environment(\.openWindow) private var openWindow
+    @State private var showingLoginSheet = false
+    private let f1Auth = F1TVSessionAuth.shared
 
     var body: some View {
         RaceHubView(
@@ -275,8 +286,33 @@ private struct RaceHubSceneContainer: View {
             },
             onOpenSettings: {
                 openWindow(id: PitWallConstants.settingsWindowID)
+            },
+            isF1TVAuthenticated: f1Auth.isAuthenticated,
+            onSignInF1TV: {
+                showingLoginSheet = true
+            },
+            onCalibrateToLap: { lapNumber in
+                guard let lapStart = store.lapStartTimestamp(for: lapNumber) else {
+                    return "Lap \(lapNumber) timestamp unavailable"
+                }
+                guard let offset = syncCoordinator.calibrateActiveOffset(
+                    to: lapStart,
+                    sessionStartTime: store.syncClock.sessionStartTime
+                ) else {
+                    return "Start World Feed video first"
+                }
+                let absSec = Int(abs(offset).rounded())
+                let formatted = String(format: "%@%d:%02d", offset >= 0 ? "+" : "−", absSec / 60, absSec % 60)
+                appLogger.notice("Calibrated intro offset to Lap \(lapNumber): \(offset, format: .fixed(precision: 1))s")
+                return "Locked to Lap \(lapNumber) (\(formatted))"
             }
         )
+        .sheet(isPresented: $showingLoginSheet) {
+            F1TVLoginSheetView(auth: f1Auth)
+        }
+        .task {
+            await f1Auth.refreshFromWebCookies()
+        }
     }
 
     @MainActor

@@ -298,16 +298,53 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
             document.addEventListener('DOMContentLoaded', appendStyle, { once: true });
 
             window.__pitWallFindActiveVideo = () => {
-                const videos = Array.from(document.querySelectorAll('video'));
+                const videos = window.__pitWallCollectElements ? window.__pitWallCollectElements('video') : Array.from(document.querySelectorAll('video'));
                 if (videos.length === 0) return null;
-                const playing = videos.find(v => !v.paused && !v.ended && v.readyState >= 2);
-                if (playing) return playing;
-                videos.sort((a, b) => {
-                    const ra = a.getBoundingClientRect();
-                    const rb = b.getBoundingClientRect();
-                    return (rb.width * rb.height) - (ra.width * ra.height);
+                // Prefer the video with the longest valid duration (avoids latching onto short promos/loops or tiny hidden players).
+                const scored = videos.map(v => {
+                    const r = v.getBoundingClientRect();
+                    const area = r.width * r.height;
+                    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+                    const active = (!v.paused && !v.ended && v.readyState >= 1) ? 1 : 0;
+                    return { v, dur, area, active };
                 });
-                return videos[0];
+                scored.sort((a, b) => {
+                    if (Math.abs(a.dur - b.dur) > 60) return b.dur - a.dur;
+                    if (a.area > 0 && b.area === 0) return -1;
+                    if (b.area > 0 && a.area === 0) return 1;
+                    if (a.active !== b.active) return b.active - a.active;
+                    return b.area - a.area;
+                });
+                return scored[0].v;
+            };
+
+            window.__pitWallParseClockText = (raw) => {
+                if (!raw) return null;
+                const m = String(raw).trim().match(/^(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})$/);
+                if (!m) return null;
+                const hrs = m[1] ? parseInt(m[1], 10) : 0;
+                const mins = parseInt(m[2], 10);
+                const secs = parseInt(m[3], 10);
+                return hrs * 3600 + mins * 60 + secs;
+            };
+
+            window.__pitWallReadPlayerUITime = () => {
+                // Bitmovin / F1 TV exposes accurate elapsed stream time via playback time labels and seekbar slider.
+                const timeEls = document.querySelectorAll('.bmpui-ui-playbacktimelabel, [class*="playbacktime"], [class*="current-time"], [data-testid*="time"]');
+                for (const el of timeEls) {
+                    const text = (el.textContent || '').trim();
+                    const parsed = window.__pitWallParseClockText(text);
+                    if (parsed !== null && parsed >= 0) return parsed;
+                }
+                const sliders = document.querySelectorAll('[role="slider"], input[type="range"]');
+                for (const s of sliders) {
+                    const maxVal = parseFloat(s.getAttribute('aria-valuemax') || s.max || '0');
+                    const curVal = parseFloat(s.getAttribute('aria-valuenow') || s.value || 'NaN');
+                    if (Number.isFinite(curVal) && maxVal > 300) {
+                        return curVal;
+                    }
+                }
+                return null;
             };
 
             window.__pitWallReadVideoState = () => {
@@ -315,18 +352,22 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
                 if (!v) {
                     return { found: false };
                 }
+                const videoTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+                const uiTime = window.__pitWallReadPlayerUITime ? window.__pitWallReadPlayerUITime() : null;
+                const bestTime = (uiTime !== null && uiTime > videoTime + 5) ? uiTime : videoTime;
                 let wallClockMs = null;
                 if (typeof v.getStartDate === 'function') {
                     const startDate = v.getStartDate();
                     if (startDate instanceof Date && Number.isFinite(startDate.getTime())) {
-                        const timeOffset = Number.isFinite(v.currentTime) ? v.currentTime : 0;
-                        wallClockMs = startDate.getTime() + (timeOffset * 1000);
+                        wallClockMs = startDate.getTime() + (bestTime * 1000);
                     }
                 }
                 return {
                     found: true,
                     href: window.location.href,
-                    currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+                    currentTime: bestTime,
+                    rawVideoTime: videoTime,
+                    uiTime,
                     duration: Number.isFinite(v.duration) && v.duration > 0 ? v.duration : null,
                     paused: Boolean(v.paused),
                     muted: Boolean(v.muted),
@@ -420,8 +461,41 @@ public final class WebViewVideoBackend: VideoPlayerBackend {
         pollingBox.replace(with: task)
     }
 
+    /// Immediately queries the live HTML5 `<video>` element so Sync actions never read a stale cached timestamp.
+    public func readLiveVideoState() async -> (found: Bool, elapsed: TimeInterval, isPlaying: Bool, wallClock: Date?) {
+        guard let webView else {
+            return (false, currentPlaybackTime, isPlaying, currentWallClockTimestamp)
+        }
+        let script = "window.__pitWallReadVideoState ? window.__pitWallReadVideoState() : { found: false };"
+        return await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(script) { [weak self] result, _ in
+                let dict = result as? [String: Any]
+                let found = (dict?["found"] as? Bool) ?? false
+                let elapsed = (dict?["currentTime"] as? NSNumber)?.doubleValue
+                let paused = dict?["paused"] as? Bool
+                let wallClockMs = (dict?["wallClockMs"] as? NSNumber)?.doubleValue
+                let wallClock = wallClockMs.flatMap { $0.isFinite && $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000.0) : nil }
+                Task { @MainActor [weak self] in
+                    if found, let elapsed, elapsed.isFinite, elapsed >= 0 {
+                        self?.currentPlaybackTime = elapsed
+                        self?.hasActiveVideoElement = true
+                        if let paused { self?.isPlaying = !paused }
+                        self?.currentWallClockTimestamp = wallClock
+                        self?.stateUpdateTick += 1
+                    }
+                    continuation.resume(returning: (
+                        found,
+                        found ? (elapsed ?? self?.currentPlaybackTime ?? 0) : (self?.currentPlaybackTime ?? 0),
+                        found ? !(paused ?? true) : (self?.isPlaying ?? false),
+                        wallClock
+                    ))
+                }
+            }
+        }
+    }
+
     private func pollActiveVideoElement() {
-        guard let webView, !isLoading else { return }
+        guard let webView else { return }
         let script = "window.__pitWallReadVideoState ? window.__pitWallReadVideoState() : { found: false, href: window.location.href };"
         webView.evaluateJavaScript(script) { [weak self] result, _ in
             guard let dict = result as? [String: Any] else { return }

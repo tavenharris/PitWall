@@ -31,6 +31,7 @@ public struct PlaybackSyncCommand: Equatable, Sendable {
 public final class PlaybackSyncCoordinator {
     private enum StorageKeys {
         static let raceVideoBookmarks = "pitwall.raceVideoBookmarks.v1"
+        static let raceVideoOffsets = "pitwall.raceVideoOffsets.v1"
         static let openWorldFeed = "pitwall.hub.openWorldFeed"
         static let openTrackVolume = "pitwall.hub.openTrackVolume"
         static let openTimingTower = "pitwall.hub.openTimingTower"
@@ -78,6 +79,10 @@ public final class PlaybackSyncCoordinator {
     private let defaults: UserDefaults
     @ObservationIgnored
     private var bookmarkedURLsBySessionKey: [String: String] = [:]
+    private var videoOffsetsBySessionKey: [String: TimeInterval] = [:]
+    /// Active offset (seconds) added to `session.dateStart + videoElapsed` to align F1 TV's pre-race intro
+    /// with OpenF1 telemetry (negative when the F1 TV video includes a pre-race build-up).
+    public private(set) var activeVideoToTelemetryOffset: TimeInterval = 0
     @ObservationIgnored
     private var commandGeneration: Int = 0
     @ObservationIgnored
@@ -96,6 +101,11 @@ public final class PlaybackSyncCoordinator {
         self.activeRaceVideoURL = defaultURL
         self.defaults = defaults
         self.bookmarkedURLsBySessionKey = (defaults.dictionary(forKey: StorageKeys.raceVideoBookmarks) as? [String: String]) ?? [:]
+        self.videoOffsetsBySessionKey = (defaults.dictionary(forKey: StorageKeys.raceVideoOffsets) as? [String: TimeInterval]) ?? [:]
+        // Remove any stale bookmark previously captured against the offline demo session key.
+        if self.bookmarkedURLsBySessionKey.removeValue(forKey: "\(PitWallConstants.demoSessionKey)") != nil {
+            defaults.set(self.bookmarkedURLsBySessionKey, forKey: StorageKeys.raceVideoBookmarks)
+        }
         self.openWorldFeedOnLaunch = defaults.object(forKey: StorageKeys.openWorldFeed) as? Bool ?? true
         self.openTrackVolumeOnLaunch = defaults.object(forKey: StorageKeys.openTrackVolume) as? Bool ?? true
         self.openTimingTowerOnLaunch = defaults.object(forKey: StorageKeys.openTimingTower) as? Bool ?? true
@@ -110,6 +120,7 @@ public final class PlaybackSyncCoordinator {
         activeSession = session
         activeRaceVideoURL = videoURL
         activeRaceURLIsDirect = isDirectVideoURL
+        activeVideoToTelemetryOffset = session.isDemo ? 0 : (videoOffsetsBySessionKey["\(session.sessionKey)"] ?? 0)
         activeRaceLoadGeneration += 1
 
         // Reset master clock for the newly launched race until World Feed reports video playback.
@@ -150,6 +161,37 @@ public final class PlaybackSyncCoordinator {
         if activeSession?.sessionKey == sessionKey {
             activeRaceURLIsDirect = false
         }
+    }
+
+    // MARK: - Per-Race Video ↔ Telemetry Offset Calibration
+
+    public func videoToTelemetryOffset(for sessionKey: Int) -> TimeInterval {
+        videoOffsetsBySessionKey["\(sessionKey)"] ?? 0
+    }
+
+    public func setVideoToTelemetryOffset(_ offsetSeconds: TimeInterval, for sessionKey: Int) {
+        videoOffsetsBySessionKey["\(sessionKey)"] = offsetSeconds
+        defaults.set(videoOffsetsBySessionKey, forKey: StorageKeys.raceVideoOffsets)
+        if activeSession?.sessionKey == sessionKey {
+            activeVideoToTelemetryOffset = offsetSeconds
+        }
+        onMasterSyncTelemetry?(masterWallClockTimestamp, masterElapsedSeconds, masterIsPlaying)
+    }
+
+    public func adjustActiveVideoOffset(by deltaSeconds: TimeInterval) {
+        guard let session = activeSession, !session.isDemo else { return }
+        let updated = videoToTelemetryOffset(for: session.sessionKey) + deltaSeconds
+        setVideoToTelemetryOffset(updated, for: session.sessionKey)
+    }
+
+    /// Calibrates the saved offset so the current World Feed `videoElapsed` aligns directly to `targetTelemetryTime`.
+    @discardableResult
+    public func calibrateActiveOffset(to targetTelemetryTime: Date, sessionStartTime: Date) -> TimeInterval? {
+        guard let session = activeSession, !session.isDemo else { return nil }
+        let videoElapsed = estimatedMasterElapsed()
+        let rawOffset = targetTelemetryTime.timeIntervalSince(sessionStartTime) - videoElapsed
+        setVideoToTelemetryOffset(rawOffset, for: session.sessionKey)
+        return rawOffset
     }
 
     /// Returns true if `url` points to a specific F1 TV video detail page (e.g. `/detail/1000009...`).

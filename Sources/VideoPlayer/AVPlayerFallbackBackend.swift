@@ -2,9 +2,12 @@ import AVFoundation
 import AVKit
 import Foundation
 import Observation
+import os
 import PitWallShared
 import SwiftUI
 import UIKit
+
+private let avPlayerLogger = Logger(subsystem: "com.pitwallspatial.app", category: "AVPlayer")
 
 /// Native `AVPlayer` backend for local MP4/MOV assets, HLS streams, and future FairPlay HLS playback.
 @MainActor
@@ -30,6 +33,10 @@ public final class AVPlayerFallbackBackend: VideoPlayerBackend {
     @ObservationIgnored
     public var onConfigureAsset: (@MainActor (AVURLAsset) -> Void)?
 
+    @ObservationIgnored
+    private var contentKeySession: AVContentKeySession?
+    @ObservationIgnored
+    private var contentKeyDelegate: FairPlayContentKeyDelegate?
     @ObservationIgnored
     private var timeObserverToken: Any?
     @ObservationIgnored
@@ -68,7 +75,15 @@ public final class AVPlayerFallbackBackend: VideoPlayerBackend {
         observerCleanupBox?.cleanup()
     }
 
-    public func load(url: URL) {
+    /// Loads a direct HLS/MP4 URL, optionally attaching HTTP headers/cookies and FairPlay DRM metadata.
+    public func load(
+        url: URL,
+        httpHeaders: [String: String]? = nil,
+        cookies: [HTTPCookie]? = nil,
+        fairPlayLAURL: URL? = nil,
+        drmToken: String? = nil,
+        certificateURL: URL? = nil
+    ) {
         currentURL = url
         errorDescription = nil
         isLoading = true
@@ -87,7 +102,30 @@ public final class AVPlayerFallbackBackend: VideoPlayerBackend {
             installPlayerObservers(cleanupBox: cleanupBox)
         }
 
-        let asset = AVURLAsset(url: url)
+        var assetOptions: [String: Any] = [:]
+        if let httpHeaders, !httpHeaders.isEmpty {
+            assetOptions["AVURLAssetHTTPHeaderFieldsKey"] = httpHeaders
+        }
+        if let cookies, !cookies.isEmpty {
+            assetOptions[AVURLAssetHTTPCookiesKey] = cookies
+        }
+        let asset = AVURLAsset(url: url, options: assetOptions.isEmpty ? nil : assetOptions)
+        if let fairPlayLAURL {
+            let delegate = FairPlayContentKeyDelegate(
+                laURL: fairPlayLAURL,
+                drmToken: drmToken,
+                certificateURL: certificateURL
+            )
+            let keySession = AVContentKeySession(keySystem: .fairPlayStreaming)
+            keySession.setDelegate(delegate, queue: DispatchQueue(label: "com.pitwallspatial.fairplay"))
+            keySession.addContentKeyRecipient(asset)
+            self.contentKeyDelegate = delegate
+            self.contentKeySession = keySession
+        } else {
+            self.contentKeySession = nil
+            self.contentKeyDelegate = nil
+        }
+
         onConfigureAsset?(asset)
 
         let item = AVPlayerItem(asset: asset)
@@ -96,6 +134,10 @@ public final class AVPlayerFallbackBackend: VideoPlayerBackend {
         player.replaceCurrentItem(with: item)
         player.isMuted = isMuted
         player.play()
+    }
+
+    public func load(url: URL) {
+        load(url: url, fairPlayLAURL: nil, drmToken: nil, certificateURL: nil)
     }
 
     public func play() {
@@ -192,6 +234,12 @@ public final class AVPlayerFallbackBackend: VideoPlayerBackend {
                 case .failed:
                     self.isLoading = false
                     self.isPlaying = false
+                    let nsErr = observedItem.error as NSError?
+                    let underlying = nsErr?.userInfo[NSUnderlyingErrorKey] as? NSError
+                    let lastLog = observedItem.errorLog()?.events.last
+                    avPlayerLogger.error(
+                        "AVPlayerItem failed | host=\(self.currentURL?.host ?? "nil", privacy: .public) ext=\(self.currentURL?.pathExtension ?? "nil", privacy: .public) domain=\(nsErr?.domain ?? "nil", privacy: .public) code=\(nsErr?.code ?? 0) underlying=\(underlying?.domain ?? "nil", privacy: .public):\(underlying?.code ?? 0) statusCode=\(lastLog?.errorStatusCode ?? 0) comment=\(lastLog?.errorComment ?? "nil", privacy: .public)"
+                    )
                     self.errorDescription = itemError ?? "Unable to play this media stream."
                 @unknown default:
                     break
@@ -262,6 +310,66 @@ public final class AVPlayerFallbackBackend: VideoPlayerBackend {
         // Uses EXT-X-PROGRAM-DATE-TIME for live HLS feeds when published by the stream manifest.
         currentWallClockTimestamp = player.currentItem?.currentDate()
         isPlaying = (player.timeControlStatus == .playing)
+    }
+}
+
+/// Standard Apple FairPlay Streaming (`AVContentKeySession`) delegate for authorized HLS streams.
+private final class FairPlayContentKeyDelegate: NSObject, AVContentKeySessionDelegate, @unchecked Sendable {
+    private let laURL: URL
+    private let drmToken: String?
+    private let certificateURL: URL?
+
+    init(laURL: URL, drmToken: String?, certificateURL: URL?) {
+        self.laURL = laURL
+        self.drmToken = drmToken
+        self.certificateURL = certificateURL
+    }
+
+    func contentKeySession(
+        _ session: AVContentKeySession,
+        didProvide keyRequest: AVContentKeyRequest
+    ) {
+        Task {
+            do {
+                guard let certURL = certificateURL else {
+                    throw NSError(
+                        domain: "PitWallFairPlay",
+                        code: -1,
+                        userInfo: [NSLocalizedDescriptionKey: "Missing FairPlay application certificate URL."]
+                    )
+                }
+                let (certData, _) = try await URLSession.shared.data(from: certURL)
+                let assetID = (keyRequest.identifier as? String)?
+                    .replacingOccurrences(of: "skd://", with: "")
+                    .data(using: .utf8) ?? Data()
+
+                let spcData = try await keyRequest.makeStreamingContentKeyRequestData(
+                    forApp: certData,
+                    contentIdentifier: assetID
+                )
+
+                var request = URLRequest(url: laURL)
+                request.httpMethod = "POST"
+                request.httpBody = spcData
+                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                if let drmToken, !drmToken.isEmpty {
+                    request.setValue(drmToken, forHTTPHeaderField: "customdata")
+                    request.setValue("Bearer \(drmToken)", forHTTPHeaderField: "Authorization")
+                }
+
+                let (ckcData, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    throw NSError(
+                        domain: "PitWallFairPlay",
+                        code: http.statusCode,
+                        userInfo: [NSLocalizedDescriptionKey: "FairPlay license request returned HTTP \(http.statusCode)."]
+                    )
+                }
+                keyRequest.processContentKeyResponse(AVContentKeyResponse(fairPlayStreamingKeyResponseData: ckcData))
+            } catch {
+                keyRequest.processContentKeyResponseError(error)
+            }
+        }
     }
 }
 

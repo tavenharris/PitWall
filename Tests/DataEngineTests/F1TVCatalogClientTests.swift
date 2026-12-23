@@ -91,4 +91,52 @@ struct F1TVCatalogClientTests {
         #expect(matchedDetail.contentId == "1000009078")
         #expect(matchedDetail.url.absoluteString == "https://f1tv.formula1.com/detail/1000009078/2025-belgian-grand-prix?action=play")
     }
+
+    @Test("Extracts per-driver onboard channel streams and HLS play result")
+    func extractsChannelsAndPlayResult() throws {
+        let videoJSON = """
+        {
+          "resultObj": {
+            "containers": [
+              {
+                "metadata": {
+                  "isEncrypted": false,
+                  "additionalStreams": [
+                    { "type": "additional", "title": "INTERNATIONAL", "channelId": 1025, "racingNumber": 0, "playbackUrl": "CONTENT/PLAY?contentId=1000009078" },
+                    { "type": "obc", "title": "HAM", "driverFirstName": "Lewis", "driverLastName": "Hamilton", "channelId": 1012, "racingNumber": 44, "playbackUrl": "CONTENT/PLAY?channelId=1012&contentId=1000009078" }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+
+        let parsed = F1TVCatalogClient.extractChannels(from: videoJSON)
+        #expect(!parsed.isEncrypted)
+        #expect(parsed.streams.count == 2)
+
+        let main = F1TVCatalogClient.selectChannel(for: .mainBroadcast, in: parsed.streams, contentId: "1000009078")
+        #expect(main.channelId == 1025)
+
+        let ham = F1TVCatalogClient.selectChannel(for: .driverOnboard(driverNumber: 44, acronym: "HAM"), in: parsed.streams, contentId: "1000009078")
+        #expect(ham.channelId == 1012)
+        #expect(ham.playbackPath == "CONTENT/PLAY?channelId=1012&contentId=1000009078")
+
+        let playJSON = """
+        {
+          "resultObj": {
+            "url": "https://example.invalid/live/master.m3u8",
+            "streamType": "HLS",
+            "drmType": "fairplay",
+            "laURL": "https://example.invalid/drm/la",
+            "drmToken": "tok_123"
+          }
+        }
+        """.data(using: .utf8)!
+        let play = try #require(F1TVCatalogClient.extractPlayableStream(from: playJSON))
+        #expect(play.streamURL.absoluteString == "https://example.invalid/live/master.m3u8")
+        #expect(play.drmType == "fairplay")
+        #expect(play.drmToken == "tok_123")
+    }
 }

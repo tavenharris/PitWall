@@ -1,7 +1,10 @@
 import Foundation
 import Observation
+import os
 import PitWallShared
 import simd
+
+private let dataEngineLogger = Logger(subsystem: "com.pitwallspatial.app", category: "DataEngine")
 
 /// Concrete `@Observable` `@MainActor` telemetry store powering RealityKit, SwiftUI, and VideoPlayer views.
 ///
@@ -152,6 +155,15 @@ public final class LiveTelemetryStore: TelemetryStore {
         driversByNumber[driverNumber]
     }
 
+    /// Returns the earliest recorded `date_start` across drivers for `lapNumber` (useful for
+    /// calibrating F1 TV's pre-race intro offset via "Lights Out" or "Match Lap X").
+    public func lapStartTimestamp(for lapNumber: Int) -> Date? {
+        laps
+            .filter { $0.lapNumber == lapNumber }
+            .compactMap(\.dateStart)
+            .min()
+    }
+
     // MARK: - Playback & Selection Controls
 
     public func selectDriver(_ driverNumber: Int?) {
@@ -280,9 +292,11 @@ public final class LiveTelemetryStore: TelemetryStore {
             }
             availableSessions = summaries
             statusMessage = "Loaded \(summaries.count) sessions"
+            dataEngineLogger.notice("Loaded \(summaries.count, privacy: .public) OpenF1 sessions for \(year, privacy: .public).")
         } catch {
             errorMessage = error.localizedDescription
             statusMessage = "Failed to fetch sessions"
+            dataEngineLogger.error("Failed to fetch \(year, privacy: .public) sessions: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -302,6 +316,7 @@ public final class LiveTelemetryStore: TelemetryStore {
 
         isLoading = true
         statusMessage = "Loading \(session.displayTitle)..."
+        dataEngineLogger.notice("loadSession start: key=\(session.sessionKey, privacy: .public) circuit=\(session.circuitKey, privacy: .public) title=\(session.displayTitle, privacy: .public)")
         defer { isLoading = false }
 
         do {
@@ -318,9 +333,11 @@ public final class LiveTelemetryStore: TelemetryStore {
                         circuitKey: session.circuitKey,
                         year: candidateYear
                     )
+                    dataEngineLogger.notice("Loaded circuit \(session.circuitKey, privacy: .public) (\(candidateYear, privacy: .public)): \(loadedCircuit?.trackPoints.count ?? 0, privacy: .public) pts")
                     break
                 } catch {
                     lastCircuitError = error
+                    dataEngineLogger.warning("Circuit fetch failed (\(session.circuitKey, privacy: .public)/\(candidateYear, privacy: .public)): \(error.localizedDescription, privacy: .public)")
                 }
             }
             guard let loadedCircuit else {
@@ -338,7 +355,7 @@ public final class LiveTelemetryStore: TelemetryStore {
             let fullStart = session.dateStart
             let fullEnd = max(session.dateEnd, fullStart.addingTimeInterval(120.0))
             let fullDuration = fullEnd.timeIntervalSince(fullStart)
-            let initialSpan = min(fullDuration, 180.0)
+            let initialSpan = min(fullDuration, 120.0)
 
             // Prefer starting at green-flag racing (lap 2, or first valid lap start) so cars are immediately moving,
             // while exposing the FULL session timeline (0:00 ... 2:00:00+) for scrubbing and video sync!
@@ -358,7 +375,7 @@ public final class LiveTelemetryStore: TelemetryStore {
                 sessionKey: session.sessionKey,
                 from: windowStart,
                 to: windowEnd,
-                chunkDurationSeconds: 30.0
+                chunkDurationSeconds: 60.0
             )
             var activeStart = windowStart
             var activeEnd = windowEnd
@@ -371,7 +388,7 @@ public final class LiveTelemetryStore: TelemetryStore {
                     sessionKey: session.sessionKey,
                     from: activeStart,
                     to: activeEnd,
-                    chunkDurationSeconds: 30.0
+                    chunkDurationSeconds: 60.0
                 )
             }
 
@@ -379,7 +396,7 @@ public final class LiveTelemetryStore: TelemetryStore {
                 sessionKey: session.sessionKey,
                 from: activeStart,
                 to: activeEnd,
-                chunkDurationSeconds: 30.0
+                chunkDurationSeconds: 60.0
             )
 
             guard activeGeneration == sessionGeneration else { return }
@@ -414,10 +431,12 @@ public final class LiveTelemetryStore: TelemetryStore {
             }
 
             refreshSnapshotsNow()
-            statusMessage = "Loaded \(session.displayTitle) (full timeline ready — streams telemetry on demand)"
+            statusMessage = "Loaded \(session.displayTitle) (full timeline ready)"
+            dataEngineLogger.notice("loadSession success: key=\(session.sessionKey, privacy: .public) drivers=\(fetchedDrivers.count, privacy: .public) laps=\(fetchedLaps.count, privacy: .public) locs=\(fetchedLocations.count, privacy: .public) cars=\(fetchedCarData.count, privacy: .public) fullDuration=\(fullDuration, format: .fixed(precision: 0))s")
         } catch {
             errorMessage = error.localizedDescription
             statusMessage = "Failed to load session"
+            dataEngineLogger.error("loadSession FAILED for \(session.sessionKey, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -429,37 +448,36 @@ public final class LiveTelemetryStore: TelemetryStore {
         guard let session = selectedSession, !session.isDemo else { return }
         guard case .replay = syncClock.playbackMode else { return }
 
+        let generation = sessionGeneration
+        isBufferingWindow = true
+        defer {
+            if generation == sessionGeneration {
+                isBufferingWindow = false
+            }
+        }
         let clampedCenter = min(max(timestamp, syncClock.sessionStartTime), syncClock.sessionEndTime)
         let desiredStart = max(syncClock.sessionStartTime, clampedCenter.addingTimeInterval(-radiusBefore))
         let desiredEnd = min(syncClock.sessionEndTime, clampedCenter.addingTimeInterval(radiusAfter))
         guard desiredEnd > desiredStart else { return }
         guard !isWindowCovered(desiredStart...desiredEnd) else { return }
 
-        let generation = sessionGeneration
-        isBufferingWindow = true
         let elapsedMin = Int(desiredStart.timeIntervalSince(syncClock.sessionStartTime)) / 60
         let elapsedSec = Int(desiredStart.timeIntervalSince(syncClock.sessionStartTime)) % 60
         statusMessage = String(format: "Buffering telemetry %02d:%02d…", elapsedMin, elapsedSec)
-
-        defer {
-            if generation == sessionGeneration {
-                isBufferingWindow = false
-            }
-        }
 
         do {
             let locs = try await openF1Client.fetchChunkedLocations(
                 sessionKey: session.sessionKey,
                 from: desiredStart,
                 to: desiredEnd,
-                chunkDurationSeconds: 30.0
+                chunkDurationSeconds: 60.0
             )
             guard generation == sessionGeneration, !Task.isCancelled else { return }
             let cars = try await openF1Client.fetchChunkedCarData(
                 sessionKey: session.sessionKey,
                 from: desiredStart,
                 to: desiredEnd,
-                chunkDurationSeconds: 30.0
+                chunkDurationSeconds: 60.0
             )
             guard generation == sessionGeneration, !Task.isCancelled else { return }
 
@@ -468,9 +486,11 @@ public final class LiveTelemetryStore: TelemetryStore {
             recordLoadedWindow(desiredStart...desiredEnd)
             refreshSnapshotsNow()
             statusMessage = "Loaded \(session.displayTitle)"
+            dataEngineLogger.notice("Buffered telemetry window: +\(locs.count, privacy: .public) locs, +\(cars.count, privacy: .public) car samples")
         } catch {
             guard generation == sessionGeneration, !Task.isCancelled else { return }
             statusMessage = "Telemetry buffer failed: \(error.localizedDescription)"
+            dataEngineLogger.error("Telemetry buffer failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -489,7 +509,16 @@ public final class LiveTelemetryStore: TelemetryStore {
             windowFetchTask = nil
         }
 
+        isBufferingWindow = true
         windowFetchTask = Task { @MainActor [weak self] in
+            if prioritizeCancelExisting {
+                // Brief debounce while user actively drags the scrubber or video seeks rapidly.
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else {
+                    self?.isBufferingWindow = false
+                    return
+                }
+            }
             guard let self else { return }
             await self.ensureWindowLoaded(around: target, radiusBefore: 25.0, radiusAfter: 155.0)
         }

@@ -30,6 +30,81 @@ public actor F1TVCatalogClient {
         public let href: String
     }
 
+    public struct ChannelStream: Codable, Hashable, Sendable, Identifiable {
+        public var id: Int { channelId }
+        public let channelId: Int
+        public let title: String
+        public let type: String // "additional" or "obc"
+        public let driverNumber: Int?
+        public let driverName: String?
+        public let playbackPath: String
+
+        public init(
+            channelId: Int,
+            title: String,
+            type: String,
+            driverNumber: Int? = nil,
+            driverName: String? = nil,
+            playbackPath: String
+        ) {
+            self.channelId = channelId
+            self.title = title
+            self.type = type
+            self.driverNumber = driverNumber
+            self.driverName = driverName
+            self.playbackPath = playbackPath
+        }
+    }
+
+    public struct PlayableStream: Hashable, Sendable {
+        public let streamURL: URL
+        public let streamType: String
+        public let drmType: String?
+        public let laURL: URL?
+        public let drmToken: String?
+        public let certificateURL: URL?
+
+        public init(
+            streamURL: URL,
+            streamType: String,
+            drmType: String? = nil,
+            laURL: URL? = nil,
+            drmToken: String? = nil,
+            certificateURL: URL? = nil
+        ) {
+            self.streamURL = streamURL
+            self.streamType = streamType
+            self.drmType = drmType
+            self.laURL = laURL
+            self.drmToken = drmToken
+            self.certificateURL = certificateURL
+        }
+    }
+
+    public enum PlaybackError: Error, LocalizedError, Sendable {
+        case unauthorized
+        case invalidURL
+        case serverError(statusCode: Int, message: String?)
+        case missingStreamURL
+
+        public var errorDescription: String? {
+            switch self {
+            case .unauthorized:
+                "F1 TV session expired or unauthorized. Please sign in again."
+            case .invalidURL:
+                "Invalid F1 TV playback URL."
+            case .serverError(let code, let message):
+                if let message, !message.isEmpty {
+                    "F1 TV returned HTTP \(code): \(message)"
+                } else {
+                    "F1 TV returned HTTP \(code)."
+                }
+            case .missingStreamURL:
+                "F1 TV did not return a playable HLS stream URL."
+            }
+        }
+    }
+
     private let baseURL = URL(string: "https://f1tv.formula1.com")!
     private let menuURI = "/2.0/R/ENG/WEB_HLS/ALL/MENU/F1_TV_Pro_Annual/2"
     private let fallbackArchiveURI = "/2.0/R/ENG/WEB_HLS/ALL/PAGE/493/F1_TV_Pro_Annual/2"
@@ -40,6 +115,8 @@ public actor F1TVCatalogClient {
     private var seasonURIsByYear: [Int: String] = [:]
     private var meetingsByYear: [Int: [CatalogPageLink]] = [:]
     private var detailMatchesByMeetingURI: [String: [CatalogPageLink]] = [:]
+    private var channelsByContentID: [String: (isEncrypted: Bool, streams: [ChannelStream])] = [:]
+    private var dashOnlyContentIDs: Set<String> = []
     private var resolvedCacheBySessionKey: [Int: CatalogMatch] = [:]
 
     public init(session: URLSession = .shared) {
@@ -91,6 +168,216 @@ public actor F1TVCatalogClient {
     /// Fallback F1 TV archive page URL when a specific race replay cannot be matched.
     public static func archiveFallbackURL(for summary: SessionSummary) -> URL {
         URL(string: "https://f1tv.formula1.com/page/493/archive") ?? PitWallConstants.defaultF1TVURL
+    }
+
+    /// Extracts the numeric F1 TV `contentId` from a `/detail/{contentId}/...` URL.
+    public static func extractContentID(from url: URL) -> String? {
+        extractContentID(from: url.path)
+    }
+
+    // MARK: - Direct HLS Channel & Playback Resolution (Native AVPlayer)
+
+    /// Fetches all broadcast and driver onboard `channelId`s for a given F1 TV `contentId`.
+    public func fetchChannels(contentId: String) async -> (isEncrypted: Bool, streams: [ChannelStream]) {
+        if let cached = channelsByContentID[contentId] {
+            return cached
+        }
+        let path = "/2.0/R/ENG/WEB_HLS/ALL/CONTENT/VIDEO/\(contentId)/F1_TV_Pro_Annual/2"
+        guard let data = await fetchJSONData(pathOrURL: path) else {
+            return (false, [])
+        }
+        let parsed = Self.extractChannels(from: data)
+        channelsByContentID[contentId] = parsed
+        return parsed
+    }
+
+    /// Resolves a direct HLS `.m3u8` URL (and optional FairPlay license metadata) using the user's
+    /// legitimate F1 TV subscriber `ascendontoken`.
+    ///
+    /// Iterates HLS-preferring delivery profiles (`BIG_SCREEN_HLS`, `MOBILE_HLS`, `TABLET_HLS`,
+    /// `WEB_HLS`) and only accepts an HLS (`.m3u8`) manifest because Apple's `AVPlayer` cannot open
+    /// MPEG-DASH (`.mpd`) playlists.
+    public func resolvePlayableStream(
+        playbackPath: String,
+        ascendonToken: String
+    ) async throws -> PlayableStream {
+        let trimmed = playbackPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let normalizedPath: String
+        if let range = trimmed.range(of: "CONTENT/") {
+            normalizedPath = String(trimmed[range.lowerBound...])
+        } else {
+            normalizedPath = trimmed
+        }
+
+        // Fail fast if this contentId already proved DASH-only (avoids ~5s probe delay on every onboard window).
+        let cacheKey = normalizedPath
+        if dashOnlyContentIDs.contains(cacheKey) {
+            throw PlaybackError.serverError(
+                statusCode: 415,
+                message: "F1 TV serves DASH (.mpd) for this feed; using WebView player."
+            )
+        }
+
+        let profiles = ["BIG_SCREEN_HLS", "MOBILE_HLS", "TABLET_HLS", "WEB_HLS"]
+        var lastError: Error?
+        var nonHLSPlayable: PlayableStream?
+
+        for profile in profiles {
+            let fullPath = "/2.0/R/ENG/\(profile)/ALL/\(normalizedPath)"
+            guard let url = URL(string: fullPath, relativeTo: baseURL)?.absoluteURL else {
+                lastError = PlaybackError.invalidURL
+                continue
+            }
+
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 10.0
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue(ascendonToken, forHTTPHeaderField: "ascendontoken")
+
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    lastError = PlaybackError.serverError(statusCode: 0, message: "Invalid HTTP response.")
+                    continue
+                }
+                if http.statusCode == 401 || http.statusCode == 403 {
+                    throw PlaybackError.unauthorized
+                }
+                guard (200...299).contains(http.statusCode) else {
+                    let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["message"] as? String
+                    lastError = PlaybackError.serverError(statusCode: http.statusCode, message: msg)
+                    continue
+                }
+                guard let playable = Self.extractPlayableStream(from: data) else {
+                    let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["message"] as? String
+                    if let msg, msg.localizedCaseInsensitiveContains("entitle") || msg.localizedCaseInsensitiveContains("auth") {
+                        throw PlaybackError.unauthorized
+                    }
+                    lastError = PlaybackError.missingStreamURL
+                    continue
+                }
+
+                let ext = playable.streamURL.pathExtension.lowercased()
+                let pathLower = playable.streamURL.path.lowercased()
+                let typeUpper = playable.streamType.uppercased()
+                if ext == "m3u8" || pathLower.contains(".m3u8") || (typeUpper.contains("HLS") && ext != "mpd") {
+                    return playable
+                }
+                nonHLSPlayable = playable
+            } catch let authErr as PlaybackError {
+                if case .unauthorized = authErr { throw authErr }
+                lastError = authErr
+            } catch {
+                lastError = error
+            }
+        }
+
+        if let nonHLSPlayable {
+            dashOnlyContentIDs.insert(cacheKey)
+            throw PlaybackError.serverError(
+                statusCode: 415,
+                message: "F1 TV returned \(nonHLSPlayable.streamType) (.\(nonHLSPlayable.streamURL.pathExtension)) instead of HLS .m3u8."
+            )
+        }
+        throw lastError ?? PlaybackError.missingStreamURL
+    }
+
+    public static func extractChannels(from data: Data) -> (isEncrypted: Bool, streams: [ChannelStream]) {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let resultObj = root["resultObj"] as? [String: Any],
+              let containers = resultObj["containers"] as? [[String: Any]],
+              let metadata = containers.first?["metadata"] as? [String: Any] else {
+            return (false, [])
+        }
+        let isEncrypted = (metadata["isEncrypted"] as? Bool) ?? false
+        let rawStreams = (metadata["additionalStreams"] as? [[String: Any]]) ?? []
+        var streams: [ChannelStream] = []
+        streams.reserveCapacity(rawStreams.count)
+
+        for entry in rawStreams {
+            guard let channelId = entry["channelId"] as? Int,
+                  let playbackPath = entry["playbackUrl"] as? String, !playbackPath.isEmpty else {
+                continue
+            }
+            let title = (entry["title"] as? String) ?? "Channel \(channelId)"
+            let type = (entry["type"] as? String) ?? "additional"
+            let rawNum = entry["racingNumber"] as? Int
+            let driverNumber = (rawNum ?? 0) > 0 ? rawNum : nil
+            let first = (entry["driverFirstName"] as? String) ?? ""
+            let last = (entry["driverLastName"] as? String) ?? ""
+            let fullName = [first, last].filter { !$0.isEmpty }.joined(separator: " ")
+            streams.append(
+                ChannelStream(
+                    channelId: channelId,
+                    title: title,
+                    type: type,
+                    driverNumber: driverNumber,
+                    driverName: fullName.isEmpty ? nil : fullName,
+                    playbackPath: playbackPath
+                )
+            )
+        }
+        return (isEncrypted, streams)
+    }
+
+    public static func extractPlayableStream(from data: Data) -> PlayableStream? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let resultObj = root["resultObj"] as? [String: Any],
+              let urlString = resultObj["url"] as? String,
+              let streamURL = URL(string: urlString) else {
+            return nil
+        }
+        let streamType = (resultObj["streamType"] as? String) ?? "HLS"
+        let drmType = resultObj["drmType"] as? String
+        let laURL = (resultObj["laURL"] as? String).flatMap(URL.init(string:))
+        let drmToken = resultObj["drmToken"] as? String
+        let certURL = (resultObj["certificateURL"] as? String).flatMap(URL.init(string:))
+            ?? (resultObj["certUrl"] as? String).flatMap(URL.init(string:))
+        return PlayableStream(
+            streamURL: streamURL,
+            streamType: streamType,
+            drmType: drmType,
+            laURL: laURL,
+            drmToken: drmToken,
+            certificateURL: certURL
+        )
+    }
+
+    /// Selects the exact `ChannelStream` matching a `VideoFeedType` (World Feed or Driver Onboard).
+    public static func selectChannel(
+        for feedType: VideoFeedType,
+        in streams: [ChannelStream],
+        contentId: String
+    ) -> ChannelStream {
+        switch feedType {
+        case .mainBroadcast:
+            if let intl = streams.first(where: { $0.title.localizedCaseInsensitiveCompare("INTERNATIONAL") == .orderedSame }) {
+                return intl
+            }
+            if let live = streams.first(where: { $0.title.localizedCaseInsensitiveCompare("F1 LIVE") == .orderedSame }) {
+                return live
+            }
+        case .driverOnboard(let driverNumber, let acronym):
+            if let exactNum = streams.first(where: { $0.driverNumber == driverNumber }) {
+                return exactNum
+            }
+            if let exactTitle = streams.first(where: { $0.title.localizedCaseInsensitiveCompare(acronym) == .orderedSame }) {
+                return exactTitle
+            }
+        case .timingChannel:
+            if let tracker = streams.first(where: { $0.title.localizedCaseInsensitiveCompare("TRACKER") == .orderedSame }) {
+                return tracker
+            }
+        case .customURL:
+            break
+        }
+        return ChannelStream(
+            channelId: 0,
+            title: "MAIN",
+            type: "additional",
+            playbackPath: "CONTENT/PLAY?contentId=\(contentId)"
+        )
     }
 
     // MARK: - Season Discovery

@@ -26,13 +26,18 @@ public struct RaceHubView<Store: TelemetryStore>: View {
     private let onOpenInspector: () -> Void
     private let onOpenOnboard: (DriverInfo) -> Void
     private let onOpenSettings: () -> Void
+    private let isF1TVAuthenticated: Bool
+    private let onSignInF1TV: (() -> Void)?
+    private let onCalibrateToLap: ((Int) -> String?)?
 
-    @State private var selectedYear: Int = 2025
+    @State private var selectedYear: Int = 2026
+    @State private var hasUserChangedYear: Bool = false
     @State private var sessionFilter: RaceHubSessionFilter = .races
     @State private var searchText: String = ""
     @State private var isLoadingSeason: Bool = false
     @State private var launchingSessionKey: Int?
     @State private var syncFeedbackText: String?
+    @State private var matchLapNumber: Int = 1
 
     private static var availableYears: [Int] { [2026, 2025, 2024] }
 
@@ -45,7 +50,10 @@ public struct RaceHubView<Store: TelemetryStore>: View {
         onOpenTimingTower: @escaping () -> Void,
         onOpenInspector: @escaping () -> Void,
         onOpenOnboard: @escaping (DriverInfo) -> Void,
-        onOpenSettings: @escaping () -> Void
+        onOpenSettings: @escaping () -> Void,
+        isF1TVAuthenticated: Bool = false,
+        onSignInF1TV: (() -> Void)? = nil,
+        onCalibrateToLap: ((Int) -> String?)? = nil
     ) {
         self.store = store
         self.syncCoordinator = syncCoordinator
@@ -56,6 +64,9 @@ public struct RaceHubView<Store: TelemetryStore>: View {
         self.onOpenInspector = onOpenInspector
         self.onOpenOnboard = onOpenOnboard
         self.onOpenSettings = onOpenSettings
+        self.isF1TVAuthenticated = isF1TVAuthenticated
+        self.onSignInF1TV = onSignInF1TV
+        self.onCalibrateToLap = onCalibrateToLap
     }
 
     private var filteredSessions: [SessionSummary] {
@@ -64,6 +75,8 @@ public struct RaceHubView<Store: TelemetryStore>: View {
             if session.isDemo {
                 return query.isEmpty || session.displayTitle.lowercased().contains(query) || session.circuitShortName.lowercased().contains(query)
             }
+
+            guard session.year == selectedYear else { return false }
 
             let matchesFilter: Bool
             switch sessionFilter {
@@ -93,6 +106,21 @@ public struct RaceHubView<Store: TelemetryStore>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     companionWindowStrip
+
+                    if let errorMessage = store.errorMessage {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            Text(errorMessage)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                            Spacer()
+                        }
+                        .padding(12)
+                        .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.9))
+                    }
 
                     if let active = syncCoordinator.activeSession ?? store.selectedSession {
                         activeRaceControlCard(active)
@@ -132,6 +160,18 @@ public struct RaceHubView<Store: TelemetryStore>: View {
             .navigationTitle("PitWall Race Hub")
             .searchable(text: $searchText, prompt: "Search country, circuit, or session")
             .toolbar {
+                if let onSignInF1TV {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onSignInF1TV) {
+                            Label(
+                                isF1TVAuthenticated ? "F1 TV Connected" : "Sign in to F1 TV",
+                                systemImage: isF1TVAuthenticated ? "checkmark.shield.fill" : "person.badge.key.fill"
+                            )
+                            .foregroundStyle(isF1TVAuthenticated ? Color.green : Color.primary)
+                        }
+                        .hoverEffect(.highlight)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: onOpenSettings) {
                         Label("Settings", systemImage: "gearshape.fill")
@@ -142,7 +182,12 @@ public struct RaceHubView<Store: TelemetryStore>: View {
         }
         .glassBackgroundEffect()
         .onAppear {
-            if let firstNonDemo = store.availableSessions.first(where: { !$0.isDemo }) {
+            if !hasUserChangedYear, let firstNonDemo = store.availableSessions.first(where: { !$0.isDemo }) {
+                selectedYear = firstNonDemo.year
+            }
+        }
+        .onChange(of: store.availableSessions) { _, sessions in
+            if !hasUserChangedYear, let firstNonDemo = sessions.first(where: { !$0.isDemo }) {
                 selectedYear = firstNonDemo.year
             }
         }
@@ -336,6 +381,10 @@ public struct RaceHubView<Store: TelemetryStore>: View {
                 }
             }
 
+            if !session.isDemo, let onCalibrateToLap {
+                videoOffsetCalibrationRow(session: session, onCalibrateToLap: onCalibrateToLap)
+            }
+
             if !store.drivers.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("DRIVER ONBOARDS (SYNCED TO ACTIVE RACE)")
@@ -386,6 +435,99 @@ public struct RaceHubView<Store: TelemetryStore>: View {
         )
     }
 
+    // MARK: - Video Offset Calibration Row
+
+    private func videoOffsetCalibrationRow(
+        session: SessionSummary,
+        onCalibrateToLap: @escaping (Int) -> String?
+    ) -> some View {
+        let offset = syncCoordinator.videoToTelemetryOffset(for: session.sessionKey)
+        let absSec = Int(abs(offset).rounded())
+        let formattedOffset = String(
+            format: "%@%d:%02d",
+            offset >= 0 ? "+" : "−",
+            absSec / 60,
+            absSec % 60
+        )
+
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("INTRO OFFSET")
+                    .font(.system(size: 8.5, weight: .black, design: .rounded))
+                    .tracking(0.8)
+                    .foregroundStyle(.secondary)
+                Text(absSec == 0 ? "0:00 (default)" : formattedOffset)
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(absSec == 0 ? .secondary : PitWallPalette.drsOpenGreen)
+            }
+
+            Divider().frame(height: 24)
+
+            Button {
+                syncFeedbackText = onCalibrateToLap(1)
+            } label: {
+                Label("Lights Out = Now", systemImage: "flag.fill")
+                    .font(.caption2.weight(.bold))
+            }
+            .buttonStyle(.bordered)
+            .hoverEffect(.highlight)
+
+            HStack(spacing: 4) {
+                Button { matchLapNumber = max(1, matchLapNumber - 1) } label: {
+                    Image(systemName: "minus").font(.caption2.weight(.bold))
+                }
+                .buttonStyle(.bordered)
+                .frame(minWidth: 30)
+
+                Text("LAP \(matchLapNumber)")
+                    .font(.caption2.weight(.black).monospacedDigit())
+                    .frame(minWidth: 50)
+
+                Button { matchLapNumber = min(max(store.timingSnapshot.totalLaps, 78), matchLapNumber + 1) } label: {
+                    Image(systemName: "plus").font(.caption2.weight(.bold))
+                }
+                .buttonStyle(.bordered)
+                .frame(minWidth: 30)
+
+                Button {
+                    syncFeedbackText = onCalibrateToLap(matchLapNumber)
+                } label: {
+                    Text("Match Lap")
+                        .font(.caption2.weight(.bold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(PitWallPalette.replayBlue)
+            }
+
+            Spacer()
+
+            HStack(spacing: 4) {
+                ForEach([-60.0, -10.0, 10.0, 60.0], id: \.self) { delta in
+                    Button {
+                        syncCoordinator.adjustActiveVideoOffset(by: delta)
+                    } label: {
+                        Text(delta > 0 ? "+\(Int(delta))s" : "\(Int(delta))s")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if absSec != 0 {
+                    Button {
+                        syncCoordinator.setVideoToTelemetryOffset(0, for: session.sessionKey)
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .buttonStyle(.bordered)
+                    .help("Reset intro offset to 0:00")
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
     // MARK: - Season & Filter Bar
 
     private var seasonFilterBar: some View {
@@ -398,6 +540,7 @@ public struct RaceHubView<Store: TelemetryStore>: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: 320)
             .onChange(of: selectedYear) { _, newYear in
+                hasUserChangedYear = true
                 Task {
                     isLoadingSeason = true
                     await store.refreshSessions(year: newYear)
@@ -448,7 +591,7 @@ public struct RaceHubView<Store: TelemetryStore>: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     if session.isDemo {
-                        badgePill("DEMO", tint: PitWallPalette.demoIndigo)
+                        badgePill("2M DEMO", tint: PitWallPalette.demoIndigo)
                     } else if session.sessionName.localizedCaseInsensitiveContains("Sprint") {
                         badgePill("SPRINT", tint: .orange)
                     } else if session.sessionType.localizedCaseInsensitiveContains("Qualifying") {
