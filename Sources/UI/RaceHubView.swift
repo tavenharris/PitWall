@@ -129,7 +129,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                     if filteredSessions.isEmpty && (isLoadingSeason || store.isLoading) {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Loading \(String(selectedYear)) F1 race calendar…")
+                            Text("Loading \(String(selectedYear)) race calendar…")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -186,7 +186,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                                 showingTimingTower = true
                             } catch {
                                 liveNotice = (error as? F1TimingConnection.Failure)?.localizedDescription
-                                    ?? "Couldn’t connect to F1 timing. Check your network and try again."
+                                    ?? "Couldn’t connect to live timing. Check your network and try again."
                             }
                         }
                     } label: {
@@ -198,13 +198,13 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                         }
                     }
                     .disabled(checkingLive || launchingSessionKey != nil)
-                    .help("Check F1 TV for a live session")
+                    .help("Check for a live timing session")
                 }
                 if let onSignInF1TV {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(action: onSignInF1TV) {
                             Label(
-                                isF1TVAuthenticated ? "F1 TV Connected" : "Sign in to F1 TV",
+                                isF1TVAuthenticated ? "Broadcast Connected" : "Sign In",
                                 systemImage: isF1TVAuthenticated ? "checkmark.shield.fill" : "person.badge.key.fill"
                             )
                             .foregroundStyle(isF1TVAuthenticated ? Color.green : Color.primary)
@@ -221,7 +221,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             }
         }
         .glassBackgroundEffect()
-        .alert("F1 Live Timing", isPresented: Binding(
+        .alert("Live Timing", isPresented: Binding(
             get: { liveNotice != nil }, set: { if !$0 { liveNotice = nil } }
         )) {
             Button("OK", role: .cancel) {}
@@ -356,12 +356,12 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text(store.syncClock.playbackMode.isLive ? "F1 LIVE TIMING" : "ACTIVE RACE")
+                        Text(store.syncClock.playbackMode.isLive ? "LIVE TIMING" : "ACTIVE RACE")
                             .font(.race(10))
                             .tracking(0.8)
                             .foregroundStyle(PitWallPalette.drsOpenGreen)
                         if hasSavedLink {
-                            badgePill("F1 TV LINK SAVED", tint: PitWallPalette.drsOpenGreen)
+                            badgePill("STREAM LINK SAVED", tint: PitWallPalette.drsOpenGreen)
                         }
                     }
 
@@ -370,7 +370,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
 
                     HStack(spacing: 12) {
                         Label(
-                            store.isLoading ? "Loading F1 telemetry…" : "\(store.drivers.count) drivers loaded",
+                            store.isLoading ? "Loading telemetry…" : "\(store.drivers.count) drivers loaded",
                             systemImage: store.isLoading ? "arrow.triangle.2.circlepath" : "checkmark.circle.fill"
                         )
                         .font(.caption.weight(.medium))

@@ -298,7 +298,7 @@ public struct SpatialVideoPlayerView: View {
                     backend: webBackend,
                     onOpenPopup: { popupURL in
                         let popupConfig = VideoFeedConfig(
-                            title: "F1 TV — Feed",
+                            title: "Broadcast — Feed",
                             feedType: .customURL(popupURL),
                             url: popupURL,
                             isLocalFallback: false,
@@ -390,7 +390,7 @@ public struct SpatialVideoPlayerView: View {
             VStack(spacing: 6) {
                 Text("AVPlayer Needs a Direct Video Stream")
                     .font(.headline)
-                Text("The current URL is a web page (`\(activeURL.host ?? activeURL.absoluteString)`). Switch back to WebView to browse F1 TV, or load a direct `.m3u8` / `.mp4` stream URL for native playback.")
+                Text("The current URL is a web page (`\(activeURL.host ?? activeURL.absoluteString)`). Switch back to WebView to browse the web player, or load a direct `.m3u8` / `.mp4` stream URL for native playback.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -595,7 +595,7 @@ public struct SpatialVideoPlayerView: View {
             if resolvedSourcePageURL != nil {
                 Menu {
                     Button("Automatic", action: retryReplay)
-                    Button("F1 TV website", action: useF1TVPage)
+                    Button("Web player", action: useF1TVPage)
                 } label: {
                     Image(systemName: "play.rectangle.on.rectangle").frame(width: 22, height: 22)
                 }
@@ -611,7 +611,7 @@ public struct SpatialVideoPlayerView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 112)
-                .help("Use F1 TV web playback or try native HLS playback")
+                .help("Use web playback or try native HLS playback")
             }
 
             Button {
@@ -649,7 +649,7 @@ public struct SpatialVideoPlayerView: View {
         NavigationStack {
             Form {
                 Section("Stream URL") {
-                    TextField("https://... (HLS .m3u8, MP4, or F1 TV link)", text: $draftURLString)
+                    TextField("https://... (HLS .m3u8, MP4, or stream link)", text: $draftURLString)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
@@ -666,7 +666,7 @@ public struct SpatialVideoPlayerView: View {
                         draftURLString = PitWallConstants.defaultF1TVURL.absoluteString
                         urlValidationError = nil
                     } label: {
-                        Label("F1 TV Home (WebView)", systemImage: "globe")
+                        Label("Default Web Player (WebView)", systemImage: "globe")
                     }
 
                     Button {
@@ -985,7 +985,7 @@ public struct SpatialVideoPlayerView: View {
                 }
                 try? await Task.sleep(for: .milliseconds(750))
             }
-            showSyncToast("Open F1 TV camera menu → #\(driverNumber) \(acronym)")
+            showSyncToast("Open camera menu → #\(driverNumber) \(acronym)")
         }
     }
 

@@ -4,6 +4,8 @@ A visionOS spatial racing telemetry, timing, and multi-stream broadcast companio
 
 PitWall uses F1 TV sign-in to access live timing and archived sessions directly from Formula 1. MultiViewer provides circuit geometry. The F1 TV World Feed drives playback across driver onboards and telemetry windows.
 
+> **Disclaimer:** PitWall is an unofficial, fan-built open-source project and is not affiliated with, endorsed by, or connected to Formula One Group, Formula One Management (FOM), or the FIA. It is intended for personal use and requires your own active F1 TV subscription to stream broadcasts.
+
 ## Features
 
 - **PitWall Race Hub**: Primary window featuring the live timing tower, race control banner, session picker, and sync controls.
@@ -30,7 +32,7 @@ Sources/
 ├── SpatialTrack/   # RealityKit tabletop circuit mesh, car marker entities, and telemetry system
 ├── UI/             # SwiftUI views (RaceHubView, TimingTowerView, RaceGraphsView, DriverTelemetryInspectorView, SettingsView, etc.)
 ├── VideoPlayer/    # F1 TV WebView wrapper, Shaka Player replay backend, AVPlayer fallback, and session auth
-└── App/            # PitWallSpatialApp entry point, Info.plist, and bundled Resources (SampleRaceData.json, Chakra Petch fonts, Shaka Player)
+└── App/            # PitWallSpatialApp entry point, Info.plist, and bundled Resources (Chakra Petch fonts, Shaka Player)
 
 Tests/
 ├── DataEngineTests/   # Swift Testing / XCTest suite for data decoding, ring buffer, snapshots, graphs, and normalization
@@ -55,6 +57,21 @@ Tools/
 1. Open `PitWallSpatial.xcodeproj` in Xcode (or run `xcodegen generate` first if you modified `project.yml`).
 2. Select the **PitWallSpatial** scheme and an Apple Vision Pro Simulator (or device).
 3. Build and run (`Cmd + R`).
+
+### Sideloading on Apple Vision Pro
+
+You can build and install PitWall onto your own Apple Vision Pro wirelessly over Wi-Fi (no Developer Strap required):
+
+1. **Pair Vision Pro over Wi-Fi:** On your Vision Pro, go to **Settings > General > Remote Devices**. In Xcode, open **Window > Devices and Simulators**, select your Vision Pro, and enter the pairing code.
+2. **Enable Developer Mode:** On your Vision Pro, go to **Settings > Privacy & Security > Developer Mode**, toggle it on, and restart the headset.
+3. **Configure Signing in Xcode:**
+   - `project.yml` disables code signing by default (`CODE_SIGNING_ALLOWED: "NO"`) and uses `com.pitwallspatial.app` as the bundle identifier.
+   - Select the **PitWallSpatial** target in Xcode, open **Signing & Capabilities**, enable **Automatically manage signing**, choose your **Team**, and change the **Bundle Identifier** to a unique value (e.g., `com.<yourname>.pitwallspatial`).
+4. **Build & Run (`Cmd + R`)** targeting your paired Apple Vision Pro.
+
+> **Signing expiration limits:**
+> - **Free Apple ID (Personal Team):** Builds expire after **7 days** (and are limited to 3 active sideloaded apps per device); rebuild from Xcode to re-sign.
+> - **Paid Apple Developer Program ($99/year):** Development-signed builds remain valid for **1 year** without needing to re-sign.
 
 ### Running Tests
 

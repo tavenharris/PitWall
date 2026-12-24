@@ -742,7 +742,7 @@ public struct VideoFeedConfig: Codable, Hashable, Sendable, Identifiable {
     public static func mainBroadcast(url: URL = defaultMainBroadcastURL) -> VideoFeedConfig {
         VideoFeedConfig(
             id: mainBroadcastID,
-            title: "F1 TV — Main Feed",
+            title: "Main Feed",
             feedType: .mainBroadcast,
             url: url,
             isLocalFallback: false,

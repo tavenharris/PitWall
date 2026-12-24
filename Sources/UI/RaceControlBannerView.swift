@@ -119,7 +119,7 @@ public struct RaceControlBannerView: View {
     private var historyPopover: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Label("FIA Race Control", systemImage: "flag.2.crossed.fill")
+                Label("Race Control", systemImage: "flag.2.crossed.fill")
                     .font(.race(14))
                 Spacer()
                 Text("\(recentMessages.count) RECENT")
@@ -137,7 +137,7 @@ public struct RaceControlBannerView: View {
                 ContentUnavailableView(
                     "No Messages",
                     systemImage: "radio",
-                    description: Text("FIA race control updates will appear here.")
+                    description: Text("Race control updates will appear here.")
                 )
                 .frame(height: 180)
             } else {

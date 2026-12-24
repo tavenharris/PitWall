@@ -81,8 +81,8 @@ public struct SettingsView<Store: TelemetryStore>: View {
     // MARK: - Sections
 
     private var liveTimingSection: some View {
-        Section("F1 Live Timing") {
-            Text("Sign in to F1 TV and select Live Timing in Race Hub. Use the broadcast delay below to align timing with the video.")
+        Section("Live Timing") {
+            Text("Sign in to your broadcast account and select Live Timing in Race Hub. Use the broadcast delay below to align timing with the video.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -90,13 +90,13 @@ public struct SettingsView<Store: TelemetryStore>: View {
 
     private var videoSection: some View {
         Section {
-            TextField("F1 TV Base URL", text: $settings.f1TVBaseURL)
+            TextField("Broadcast Base URL", text: $settings.f1TVBaseURL)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
 
             if isF1TVURLInvalid {
-                Label("Invalid URL — companion player will fall back to f1tv.formula1.com.", systemImage: "exclamationmark.circle.fill")
+                Label("Invalid URL — companion player will fall back to the default stream URL.", systemImage: "exclamationmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(PitWallPalette.drsAvailableAmber)
             }
@@ -104,11 +104,11 @@ public struct SettingsView<Store: TelemetryStore>: View {
             Button {
                 settings.f1TVBaseURL = PitWallConstants.defaultF1TVURL.absoluteString
             } label: {
-                Label("Restore Default F1 TV URL", systemImage: "arrow.counterclockwise")
+                Label("Restore Default Stream URL", systemImage: "arrow.counterclockwise")
             }
             .hoverEffect(.highlight)
         } header: {
-            Text("F1 TV Companion Player")
+            Text("Broadcast Companion Player")
         }
     }
 
@@ -168,7 +168,7 @@ public struct SettingsView<Store: TelemetryStore>: View {
         } header: {
             Text("Broadcast Sync Delay")
         } footer: {
-            Text("Negative offsets hold telemetry behind live time so 3D cars match F1 TV / broadcast video.")
+            Text("Negative offsets hold telemetry behind live time so 3D cars match broadcast video.")
         }
     }
 

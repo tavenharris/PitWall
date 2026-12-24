@@ -118,7 +118,7 @@ public struct F1TVLoginSheetView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var webBackend = WebViewVideoBackend(initialMuted: true)
-    @State private var statusText = "Sign in to your F1 TV account — this window closes automatically once authenticated."
+    @State private var statusText = "Sign in to your broadcast account — this window closes automatically once authenticated."
 
     public init(
         auth: F1TVSessionAuth = .shared,
@@ -148,7 +148,7 @@ public struct F1TVLoginSheetView: View {
                     backend: webBackend
                 )
             }
-            .navigationTitle("Sign in to F1 TV")
+            .navigationTitle("Sign In")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") {
@@ -161,7 +161,7 @@ public struct F1TVLoginSheetView: View {
                             if await auth.refreshFromWebCookies() {
                                 finishLogin()
                             } else {
-                                statusText = "Still waiting for F1 TV login cookie — finish signing in below."
+                                statusText = "Still waiting for login session cookie — finish signing in below."
                             }
                         }
                     }

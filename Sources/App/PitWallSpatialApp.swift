@@ -58,7 +58,7 @@ struct PitWallSpatialApp: App {
         .defaultSize(width: 1080, height: 740)
 
         // MARK: - OS-Enforced Singleton World Feed Window (Master Clock)
-        Window("F1 TV — Main Feed", id: PitWallConstants.mainWorldFeedWindowID) {
+        Window("Main Feed", id: PitWallConstants.mainWorldFeedWindowID) {
             SpatialVideoPlayerView(
                 config: .mainBroadcast(url: syncCoordinator.activeRaceVideoURL),
                 drivers: store.drivers,
@@ -797,7 +797,7 @@ private struct RaceTimingSyncControls: View {
                     }
                     Divider()
                     HStack {
-                        Text("Timing offset")
+                        Text("Timing offset (s)")
                         Spacer()
                         Text(offsetText)
                             .monospacedDigit()
@@ -810,14 +810,22 @@ private struct RaceTimingSyncControls: View {
                             Label("Reset offset", systemImage: "arrow.counterclockwise").labelStyle(.iconOnly)
                         }
                     }
-                    HStack {
-                        ForEach([-60, -10, -1, 1, 10, 60], id: \.self) { delta in
-                            Button(String(format: "%+d", delta)) {
+                    HStack(spacing: 4) {
+                        ForEach([-1.0, -0.1, -0.05, 0.05, 0.1, 1.0], id: \.self) { delta in
+                            let label = String(format: "%+.2g", delta)
+                            Button {
                                 confirmation = nil
-                                coordinator.adjustActiveVideoOffset(by: Double(delta))
-                                feedback = "Timing offset adjusted in seconds"
+                                coordinator.adjustActiveVideoOffset(by: delta)
+                                feedback = "Timing offset adjusted by \(label) s"
+                            } label: {
+                                Text(verbatim: label)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
                             }
                             .controlSize(.small)
+                            .accessibilityLabel("Adjust timing by \(label) seconds")
                         }
                     }
                     Button("Sync All") {

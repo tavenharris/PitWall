@@ -63,7 +63,7 @@ public struct VideoWindowLauncherView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Multi-Window Video")
                     .font(.headline)
-                Text("Sign into F1 TV once — cookies and session state are shared across every spawned feed window.")
+                Text("Sign in once — cookies and session state are shared across every spawned feed window.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -77,13 +77,13 @@ public struct VideoWindowLauncherView: View {
                     .font(.subheadline)
             }
             .buttonStyle(.bordered)
-            .help("Clear shared F1 TV cookies and session data")
+            .help("Clear shared cookies and session data")
             .confirmationDialog(
                 "Sign Out of All Video Windows?",
                 isPresented: $showClearSessionConfirm,
                 titleVisibility: .visible
             ) {
-                Button("Clear F1 TV Session Data", role: .destructive) {
+                Button("Clear Video Session Data", role: .destructive) {
                     Task {
                         await SharedWebDataStoreProvider.shared.clearSessionData()
                         sessionClearedBanner = true
@@ -126,7 +126,7 @@ public struct VideoWindowLauncherView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Spawn Main Feed")
                                 .font(.subheadline.weight(.semibold))
-                            Text(f1TVBaseURL.host ?? "F1 TV")
+                            Text(f1TVBaseURL.host ?? "Broadcast Web")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

@@ -361,8 +361,8 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                     "Waiting for Timing Data",
                     systemImage: "list.number",
                     description: Text(store.syncClock.playbackMode.isLive
-                        ? "Buffering F1 timing for your broadcast delay. Adjust it in Live Delay."
-                        : "Select a replay or connect to F1 Live Timing in Race Hub.")
+                        ? "Buffering live timing for your broadcast delay. Adjust it in Live Delay."
+                        : "Select a replay or connect to Live Timing in Race Hub.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
