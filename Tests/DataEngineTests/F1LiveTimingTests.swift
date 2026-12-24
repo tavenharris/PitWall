@@ -40,6 +40,21 @@ import PitWallShared
         #expect(snapshot.tireCompound[3]?.compound == .soft)
     }
 
+    @Test func qualifyingCountdown() throws {
+        let feed = F1LiveTiming()
+        try feed.receive(Data(initial.utf8), now: now)
+        try feed.update("ExtrapolatedClock", ["Utc": "2026-11-21T04:01:00Z",
+                                             "Remaining": "00:12:00", "Extrapolating": true])
+        let clock = try #require(feed.snapshot(at: now).qualifyingClock)
+        #expect(clock.secondsLeft(at: now + 15) == 705)
+        #expect(clock.secondsLeft(at: now + 721) == 0)
+        #expect(clock.secondsLeft(at: now + 5) == 715)
+        try feed.update("ExtrapolatedClock", ["Remaining": "00:10:47", "Extrapolating": false])
+        #expect(feed.snapshot(at: now).qualifyingClock?.secondsLeft(at: now + 300) == 647)
+        try feed.update("SessionStatus", ["Status": "Finished"])
+        #expect(feed.snapshot(at: now).qualifyingClock?.secondsLeft(at: now) == 0)
+    }
+
     @Test func timingBadges() throws {
         let feed = F1LiveTiming()
         try feed.receive(Data(initial.utf8), now: now)

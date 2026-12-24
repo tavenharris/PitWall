@@ -78,11 +78,11 @@ actor F1Archive {
         guard let path = paths[session.sessionKey] else { throw Failure.missing("session") }
         guard let token = await token() else { throw Failure.signIn }
         let feeds = ["DriverList", "TimingData", "TimingAppData", "SessionStatus", "RaceControlMessages",
-                     "LapCount", "TrackStatus", "SessionData", "Heartbeat", "Position.z", "CarData.z"]
+                     "LapCount", "TrackStatus", "SessionData", "Heartbeat", "Position.z", "CarData.z"] + (session.isQualifying ? ["ExtrapolatedClock"] : [])
         let streams = try await withThrowingTaskGroup(of: (String, Data).self) { group in
             for topic in feeds {
                 group.addTask {
-                    let optional = ["Heartbeat", "SessionData", "TimingAppData", "RaceControlMessages", "LapCount", "TrackStatus"].contains(topic)
+                    let optional = ["ExtrapolatedClock", "Heartbeat", "SessionData", "TimingAppData", "RaceControlMessages", "LapCount", "TrackStatus"].contains(topic)
                     let data = try await self.fetch(path + topic + ".jsonStream", token: token, optional: optional)
                     return (topic, data)
                 }
@@ -219,7 +219,7 @@ final class F1ArchiveReplay {
             }
         }
         control.sort { $0.date < $1.date }
-        events = ["TimingData", "TimingAppData", "LapCount", "TrackStatus"].flatMap { topic in
+        events = ["TimingData", "TimingAppData", "LapCount", "TrackStatus", "ExtrapolatedClock"].flatMap { topic in
             rows(topic).map { (topic, $0) }
         }.sorted { $0.1.offset < $1.1.offset }
         guard events.contains(where: { $0.topic == "TimingData" }) else { throw F1Archive.Failure.missing("timing") }
@@ -343,7 +343,13 @@ final class F1ArchiveReplay {
                                      isRetired: out, isFinished: !out && participant && (crossed || row.isFinished),
                                      pitStops: row.pitStops)
         }
-        return TimingSnapshot(qualifyingPhase: period?.name, qualifyingParticipants: period?.participants,
+        // Hold zero between segments even if the feed has loaded the next clock.
+        var clock = direct.qualifyingClock
+        if let finish = period?.finish {
+            if date >= finish { clock = .stopped(seconds: 0) }
+            else if clock == nil { clock = .running(until: finish) }
+        }
+        return TimingSnapshot(qualifyingClock: clock, qualifyingPhase: period?.name, qualifyingParticipants: period?.participants,
                               timestamp: date, lapNumber: direct.lapNumber > 0 ? direct.lapNumber : base.lapNumber,
                               totalLaps: direct.totalLaps > 0 ? direct.totalLaps : base.totalLaps,
                               positions: entries, intervals: intervals, sectorTimes: base.sectorTimes,

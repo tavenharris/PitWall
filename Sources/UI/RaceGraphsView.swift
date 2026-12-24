@@ -309,8 +309,7 @@ private struct GraphDriverFilterBar: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 7)
                 .frame(height: 24)
-                .background(PitWallPalette.cardFillStrong, in: Capsule())
-                .overlay(Capsule().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.5))
+                .pitWallSurface(Capsule(), fill: PitWallPalette.cardFillStrong)
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)

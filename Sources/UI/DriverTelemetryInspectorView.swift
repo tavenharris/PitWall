@@ -181,8 +181,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                                 .foregroundStyle(.primary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
-                                .background(PitWallPalette.cardFillStrong, in: Capsule())
-                                .overlay(Capsule().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8))
+                                .pitWallSurface(Capsule(), fill: PitWallPalette.cardFillStrong)
                         }
                     }
 
@@ -241,8 +240,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 13, weight: .bold))
                         .frame(width: 44, height: 44)
-                        .background(PitWallPalette.cardFill, in: Circle())
-                        .overlay(Circle().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8))
+                        .pitWallSurface(Circle())
                 }
                 .buttonStyle(.plain)
                 .hoverEffect(.highlight)
@@ -254,8 +252,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .bold))
                         .frame(width: 44, height: 44)
-                        .background(PitWallPalette.cardFill, in: Circle())
-                        .overlay(Circle().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8))
+                        .pitWallSurface(Circle())
                 }
                 .buttonStyle(.plain)
                 .hoverEffect(.highlight)
@@ -486,11 +483,7 @@ public struct DriverTelemetryInspectorView<Store: TelemetryStore>: View {
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 54)
-            .background(PitWallPalette.cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(teamColor.opacity(0.32), lineWidth: 0.9)
-            )
+            .pitWallSurface(RoundedRectangle(cornerRadius: 14, style: .continuous), stroke: teamColor.opacity(0.32), lineWidth: 0.9)
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)

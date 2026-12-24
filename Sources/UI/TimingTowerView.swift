@@ -76,7 +76,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
             } else {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 5) {
-                        let fastest = store.timingSnapshot.fastestLapDriver
+                        let fastest = isQualifying ? nil : store.timingSnapshot.fastestLapDriver
                         ForEach(orderedEntries) { entry in
                             let rowDriver = store.driver(for: entry.driverNumber)
                             let isOnboardOpen = rowDriver.map { openOnboardAcronyms.contains($0.acronym.uppercased()) } ?? false
@@ -84,8 +84,8 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                                 entry: entry,
                                 driver: rowDriver,
                                 fastest: fastest == entry.driverNumber,
-                                investigating: store.timingSnapshot.stewards.investigations.contains(entry.driverNumber),
-                                penalized: store.timingSnapshot.stewards.penalties.contains(entry.driverNumber),
+                                investigating: !isQualifying && store.timingSnapshot.stewards.investigations.contains(entry.driverNumber),
+                                penalized: !isQualifying && store.timingSnapshot.stewards.penalties.contains(entry.driverNumber),
                                 tire: store.timingSnapshot.tireCompound[entry.driverNumber],
                                 miniSectors: store.timingSnapshot.miniSectors[entry.driverNumber] ?? [],
                                 numericInterval: store.timingSnapshot.intervals[entry.driverNumber] ?? nil,
@@ -112,13 +112,6 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 }
                 .scrollIndicators(.visible)
             }
-
-            Divider()
-                .overlay(Color.white.opacity(0.10))
-
-            footerLegend
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
         }
         .frame(minWidth: 520, idealWidth: 590, minHeight: 440, idealHeight: 780)
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -154,14 +147,20 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 Spacer(minLength: 8)
 
                 if isQualifying {
-                    Text(snapshot.qualifyingPhase ?? "QUALIFYING").font(.race(15))
+                    let time = snapshot.qualifyingClock.map { clock in
+                        let seconds = clock.secondsLeft(at: store.syncClock.effectiveTimestamp())
+                        return TimingFormatter.formatElapsed(Double(seconds))
+                    }
+                    counterPill(label: snapshot.qualifyingPhase ?? "QUALIFYING", value: time)
                 } else {
-                    lapCounterPill(lap: snapshot.lapNumber, total: snapshot.totalLaps)
+                    let lap = snapshot.lapNumber
+                    counterPill(label: "LAP", value: lap > 0 ? String(lap) : nil,
+                                total: lap > 0 && snapshot.totalLaps > 0 ? snapshot.totalLaps : nil)
                 }
             }
 
             HStack(spacing: 8) {
-                flagStatusPill(flag)
+                TrackFlagBadge(flag: flag)
 
                 Spacer()
 
@@ -175,8 +174,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(PitWallPalette.cardFill, in: Capsule())
-                .overlay(Capsule().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.75))
+                .pitWallSurface(Capsule())
             }
         }
     }
@@ -223,60 +221,30 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
         .foregroundStyle(isLive ? tint : Color.white.opacity(0.95))
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(tint.opacity(0.22), in: Capsule())
-        .overlay(Capsule().strokeBorder(tint.opacity(0.5), lineWidth: 0.8))
+        .pitWallSurface(Capsule(), fill: tint.opacity(0.22), stroke: tint.opacity(0.5))
     }
 
-    private func lapCounterPill(lap: Int, total: Int) -> some View {
+    private func counterPill(label: String, value: String?, total: Int? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text("LAP")
+            Text(label)
                 .font(.race(10))
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
-            if lap > 0 && total > 0 {
-                Text("\(lap)")
-                    .font(.race(18))
-                    .monospacedDigit()
+            Text(verbatim: value ?? "—")
+                .font(.race(18))
+                .monospacedDigit()
+                .foregroundStyle(value == nil ? Color.secondary : Color.primary)
+            if let total {
                 Text("/ \(total)")
                     .font(.race(13, .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-            } else if lap > 0 {
-                Text("\(lap)")
-                    .font(.race(18))
-                    .monospacedDigit()
-            } else {
-                Text("—")
-                    .font(.race(18))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
             }
         }
+        .fixedSize()
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(PitWallPalette.cardFillStrong, in: Capsule())
-        .overlay(Capsule().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8))
-    }
-
-    private func flagStatusPill(_ flag: TrackFlagStatus) -> some View {
-        HStack(spacing: 6) {
-            if flag.isCritical {
-                PitWallPulseDot(color: flag.color, diameter: 7, isActive: true)
-            } else {
-                Image(systemName: flag.symbolName)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(flag.color)
-            }
-            Text(flag.label)
-                .font(.race(11))
-                .tracking(0.8)
-                .foregroundStyle(flag == .chequered ? Color.primary : flag.color)
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 5)
-        .background(flag.accentTint, in: Capsule())
-        .overlay(Capsule().strokeBorder(flag.color.opacity(0.48), lineWidth: 0.9))
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: flag)
+        .pitWallSurface(Capsule(), fill: PitWallPalette.cardFillStrong)
     }
 
     private func inlineStatusBanner(text: String, color: Color, symbol: String?) -> some View {
@@ -297,11 +265,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(color.opacity(0.35), lineWidth: 0.8)
-        )
+        .pitWallSurface(RoundedRectangle(cornerRadius: 12, style: .continuous), fill: color.opacity(0.14), stroke: color.opacity(0.35))
     }
 
     // MARK: - Column Header
@@ -405,34 +369,6 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
         }
     }
 
-    // MARK: - Footer Legend
-
-    private var footerLegend: some View {
-        HStack(spacing: 12) {
-            legendItem(color: PitWallPalette.slowerYellow, text: "SLOWER")
-            legendItem(color: PitWallPalette.personalGreen, text: "PB")
-            legendItem(color: PitWallPalette.fastestPurple, text: "FASTEST")
-            legendItem(color: PitWallPalette.pitCyan, text: "PIT")
-            legendItem(color: MiniSectorStatus.completed.color, text: "UNRATED")
-            Spacer()
-            Text("\(orderedEntries.count) CARS")
-                .font(.race(10))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func legendItem(color: Color, text: String) -> some View {
-        HStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .fill(color)
-                .frame(width: 10, height: 5)
-            Text(text)
-                .font(.race(9))
-                .tracking(0.5)
-                .foregroundStyle(.secondary)
-        }
-    }
 }
 
 // MARK: - Timing Tower Row
@@ -699,8 +635,7 @@ private struct TimingTowerRow: View {
             .foregroundStyle(color)
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
-            .background(color.opacity(0.20), in: Capsule())
-            .overlay(Capsule().strokeBorder(color.opacity(0.45), lineWidth: 0.6))
+            .pitWallSurface(Capsule(), fill: color.opacity(0.20), stroke: color.opacity(0.45), lineWidth: 0.6)
     }
 
     private var rowAccessibilityLabel: String {

@@ -241,7 +241,7 @@ public struct VideoWindowLauncherView: View {
     }
 
     private func driverOnboardButton(for driver: DriverInfo) -> some View {
-        let teamColor = VideoPlayerTheme.color(from: driver.teamColorRGB)
+        let teamColor = Color(pitWallRGB: driver.teamColorRGB)
         return Button {
             launch(.driverOnboard(driver: driver, url: f1TVBaseURL))
         } label: {

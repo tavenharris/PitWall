@@ -29,7 +29,7 @@ public struct RaceControlBannerView: View {
             isExpanded.toggle()
         } label: {
             HStack(spacing: 12) {
-                flagBadge
+                TrackFlagBadge(flag: flagStatus, compact: true)
 
                 Rectangle()
                     .fill(Color.white.opacity(0.16))
@@ -116,26 +116,6 @@ public struct RaceControlBannerView: View {
 
     // MARK: - Subviews
 
-    private var flagBadge: some View {
-        HStack(spacing: 5) {
-            if flagStatus.isCritical {
-                PitWallPulseDot(color: flagStatus.color, diameter: 7, isActive: true)
-            } else {
-                Image(systemName: flagStatus.symbolName)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(flagStatus.color)
-            }
-            Text(flagStatus.shortLabel)
-                .font(.race(11))
-                .tracking(0.8)
-                .foregroundStyle(flagStatus == .chequered ? Color.primary : flagStatus.color)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(flagStatus.color.opacity(0.18), in: Capsule())
-        .overlay(Capsule().strokeBorder(flagStatus.color.opacity(0.5), lineWidth: 0.8))
-    }
-
     private var historyPopover: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -218,11 +198,7 @@ public struct RaceControlBannerView: View {
             }
         }
         .padding(10)
-        .background(PitWallPalette.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(msg.flag != nil ? rowColor.opacity(0.35) : Color.white.opacity(0.08), lineWidth: 0.8)
-        )
+        .pitWallSurface(RoundedRectangle(cornerRadius: 12, style: .continuous), stroke: msg.flag != nil ? rowColor.opacity(0.35) : Color.white.opacity(0.08))
     }
 
     private func chip(_ text: String, color: Color) -> some View {

@@ -57,7 +57,44 @@ public enum PitWallPalette {
     public static let cardFillStrong = Color.white.opacity(0.11)
 }
 
+extension View {
+    func pitWallSurface<S: InsettableShape>(
+        _ shape: S,
+        fill: Color = PitWallPalette.cardFill,
+        stroke: Color = PitWallPalette.cardStroke,
+        lineWidth: CGFloat = 0.8
+    ) -> some View {
+        background(fill, in: shape)
+            .overlay(shape.strokeBorder(stroke, lineWidth: lineWidth))
+    }
+}
+
 // MARK: - TrackFlagStatus Helpers
+
+struct TrackFlagBadge: View {
+    let flag: TrackFlagStatus
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if flag.isCritical {
+                PitWallPulseDot(color: flag.color, diameter: 7, isActive: true)
+            } else {
+                Image(systemName: flag.symbolName)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(flag.color)
+            }
+            Text(compact ? flag.shortLabel : flag.label)
+                .font(.race(11))
+                .tracking(0.8)
+                .foregroundStyle(flag == .chequered ? Color.primary : flag.color)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .pitWallSurface(Capsule(), fill: flag.accentTint, stroke: flag.color.opacity(0.48))
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: flag)
+    }
+}
 
 public extension TrackFlagStatus {
     var color: Color {
@@ -232,17 +269,6 @@ public extension SectorStatus {
 // MARK: - Time & Clock Formatters
 
 public enum PitWallUIFormatter {
-    public static func formatElapsed(_ seconds: TimeInterval) -> String {
-        let totalSeconds = max(0, Int(seconds.rounded(.down)))
-        let hours = totalSeconds / 3600
-        let minutes = (totalSeconds % 3600) / 60
-        let secs = totalSeconds % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%02d:%02d", minutes, secs)
-    }
-
     public static func formatWallClock(_ date: Date) -> String {
         let components = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
         let hour = components.hour ?? 0

@@ -294,10 +294,7 @@ struct PitWallSpatialApp: App {
             }
             activeStore.setDelayOffset(0.0)
             activeStore.seek(to: target)
-            let totalSec = Int(clampedOffset)
-            let formatted = totalSec >= 3600
-                ? String(format: "%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
-                : String(format: "%02d:%02d", totalSec / 60, totalSec % 60)
+            let formatted = TimingFormatter.formatElapsed(clampedOffset)
             appLogger.notice("Aligned replay to video elapsed \(elapsedVideoSeconds, format: .fixed(precision: 2))s (offset=\(calibratedOffset, format: .fixed(precision: 1))s) -> clamped \(clampedOffset, format: .fixed(precision: 2))s (isDemo=\(isDemo, privacy: .public), duration=\(duration, format: .fixed(precision: 0))s)")
             return "\(labelPrefix) \(formatted)"
         }

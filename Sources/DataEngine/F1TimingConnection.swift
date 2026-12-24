@@ -23,7 +23,7 @@ public final class F1TimingConnection: NSObject, URLSessionTaskDelegate, Sendabl
     }
 
     static let topics = ["SessionInfo", "SessionStatus", "DriverList", "TimingData", "TimingAppData",
-                         "TrackStatus", "RaceControlMessages", "LapCount", "Position.z", "CarData.z"]
+                         "ExtrapolatedClock", "TrackStatus", "RaceControlMessages", "LapCount", "Position.z", "CarData.z"]
     static let separator = "\u{1e}"
 
     func messages(token: String) -> (stream: AsyncThrowingStream<Data, Error>, cancel: @Sendable () -> Void) {

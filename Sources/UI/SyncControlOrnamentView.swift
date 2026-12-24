@@ -132,8 +132,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
-            .background(badgeColor.opacity(0.18), in: Capsule())
-            .overlay(Capsule().strokeBorder(badgeColor.opacity(0.48), lineWidth: 0.9))
+            .pitWallSurface(Capsule(), fill: badgeColor.opacity(0.18), stroke: badgeColor.opacity(0.48), lineWidth: 0.9)
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
@@ -168,8 +167,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                 Image(systemName: store.syncClock.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 15, weight: .bold))
                     .frame(width: 44, height: 44)
-                    .background(PitWallPalette.cardFillStrong, in: Circle())
-                    .overlay(Circle().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8))
+                    .pitWallSurface(Circle(), fill: PitWallPalette.cardFillStrong)
             }
             .buttonStyle(.plain)
             .disabled(!isReplay)
@@ -196,8 +194,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                     .font(.race(12))
                     .monospacedDigit()
                     .frame(minWidth: 44, minHeight: 44)
-                    .background(PitWallPalette.cardFill, in: Capsule())
-                    .overlay(Capsule().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8))
+                    .pitWallSurface(Capsule())
             }
             .buttonStyle(.plain)
             .disabled(!isReplay)
@@ -234,7 +231,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
             let displayedElapsed = isScrubbingReplay ? replayScrubSeconds : replayElapsed
 
             HStack(spacing: 8) {
-                Text(PitWallUIFormatter.formatElapsed(displayedElapsed))
+                Text(TimingFormatter.formatElapsed(displayedElapsed))
                     .font(.race(11))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -266,7 +263,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                 .disabled(duration <= 0)
                 .accessibilityLabel("Replay timeline")
 
-                Text(PitWallUIFormatter.formatElapsed(duration))
+                Text(TimingFormatter.formatElapsed(duration))
                     .font(.race(11))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -365,8 +362,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.primary.opacity(0.92))
                 .frame(width: 44, height: 44)
-                .background(PitWallPalette.cardFill, in: Circle())
-                .overlay(Circle().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8))
+                .pitWallSurface(Circle())
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)

@@ -196,6 +196,20 @@ final class F1LiveTiming {
         return history.last { $0.timestamp <= timestamp } ?? .empty
     }
 
+    private var qualifyingClock: QualifyingClock? {
+        if ["Finished", "Ends", "Finalised"].contains(lastStatus) { return .stopped(seconds: 0) }
+        let clock = Self.object(state["ExtrapolatedClock"])
+        guard let raw = clock["Remaining"] as? String else { return nil }
+        let fields = raw.split(separator: ":")
+        guard fields.count == 3, let hours = Int(fields[0]), (0...23).contains(hours),
+              let minutes = Int(fields[1]), (0..<60).contains(minutes),
+              let seconds = Double(fields[2]), (0..<60).contains(seconds) else { return nil }
+        let remaining = Double(hours * 3600 + minutes * 60) + seconds
+        if clock["Extrapolating"] as? Bool == false { return .stopped(seconds: Int(ceil(remaining))) }
+        guard let utc = clock["Utc"] as? String, let anchor = F1DateParser.parse(utc) else { return nil }
+        return .running(until: anchor + remaining)
+    }
+
     func makeSnapshot(at timestamp: Date) -> TimingSnapshot {
         let timing = Self.object(state["TimingData"])
         let lines = Self.object(timing["Lines"])
@@ -248,7 +262,8 @@ final class F1LiveTiming {
         }
         let flags: [Int: TrackFlagStatus] = [2: .yellow, 4: .safetyCar, 5: .red, 6: .virtualSafetyCar, 7: .virtualSafetyCar]
         let status = int(Self.object(state["TrackStatus"])["Status"]) ?? 1
-        return TimingSnapshot(qualifyingPhase: qualifying ? phase : nil, qualifyingParticipants: qualifying ? active : nil,
+        return TimingSnapshot(qualifyingClock: qualifying ? qualifyingClock : nil,
+                              qualifyingPhase: qualifying ? phase : nil, qualifyingParticipants: qualifying ? active : nil,
                               timestamp: timestamp, lapNumber: int(count["CurrentLap"]) ?? 0,
                               totalLaps: int(count["TotalLaps"]) ?? 0, positions: entries.sorted { $0.position < $1.position },
                               tireCompound: tires, miniSectors: minis,

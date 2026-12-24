@@ -117,8 +117,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                             Spacer()
                         }
                         .padding(12)
-                        .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.9))
+                        .pitWallSurface(RoundedRectangle(cornerRadius: 14, style: .continuous), fill: Color.orange.opacity(0.16), stroke: Color.orange.opacity(0.45), lineWidth: 0.9)
                     }
 
                     if let active = syncCoordinator.activeSession ?? store.selectedSession, !active.isDemo {
@@ -295,11 +294,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             }
         }
         .padding(14)
-        .background(PitWallPalette.cardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8)
-        )
+        .pitWallSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func companionToggleChip(
@@ -342,8 +337,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .frame(width: 40, height: 40)
-                .background(PitWallPalette.cardFillStrong, in: Circle())
-                .overlay(Circle().strokeBorder(PitWallPalette.cardStroke, lineWidth: 0.8))
+                .pitWallSurface(Circle(), fill: PitWallPalette.cardFillStrong)
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
@@ -355,7 +349,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
 
     private func activeRaceControlCard(_ session: SessionSummary) -> some View {
         let isMasterActive = syncCoordinator.hasMasterSignal
-        let masterTime = PitWallUIFormatter.formatElapsed(syncCoordinator.masterElapsedSeconds)
+        let masterTime = TimingFormatter.formatElapsed(syncCoordinator.masterElapsedSeconds)
         let hasSavedLink = syncCoordinator.savedVideoURL(for: session) != nil
 
         return VStack(alignment: .leading, spacing: 14) {
@@ -401,8 +395,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                     }
                     Button {
                         if let cmd = syncCoordinator.triggerManualSyncAll() {
-                            let totalSec = max(0, Int(cmd.targetElapsedSeconds.rounded(.down)))
-                            let formatted = String(format: "%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+                            let formatted = TimingFormatter.formatElapsed(cmd.targetElapsedSeconds, alwaysShowHours: true)
                             syncFeedbackText = "Synced All @ \(formatted)"
                         } else {
                             syncFeedbackText = "Start Main Feed video first"
@@ -622,7 +615,6 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             .foregroundStyle(tint)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(tint.opacity(0.18), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.42), lineWidth: 0.7))
+            .pitWallSurface(Capsule(), fill: tint.opacity(0.18), stroke: tint.opacity(0.42), lineWidth: 0.7)
     }
 }

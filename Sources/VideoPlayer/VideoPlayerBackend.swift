@@ -115,19 +115,15 @@ public enum VideoStreamURLClassifier: Sendable {
     }
 }
 
-/// Shared file-local helper mapping platform-independent `RGBColor` to SwiftUI `Color`.
+/// Accent colors for video feeds and their window controls.
 enum VideoPlayerTheme {
-    static func color(from rgb: RGBColor) -> Color {
-        Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
-    }
-
     static func accentColor(for feedType: VideoFeedType, drivers: [DriverInfo]) -> Color {
         switch feedType {
         case .mainBroadcast:
             return Color(red: 0.90, green: 0.16, blue: 0.18) // F1 broadcast red
         case .driverOnboard(let driverNumber, _):
             if let driver = drivers.first(where: { $0.driverNumber == driverNumber }) {
-                return color(from: driver.teamColorRGB)
+                return Color(pitWallRGB: driver.teamColorRGB)
             }
             return Color(red: 0.22, green: 0.68, blue: 0.98)
         case .timingChannel:
@@ -135,26 +131,5 @@ enum VideoPlayerTheme {
         case .customURL:
             return Color(red: 0.56, green: 0.62, blue: 0.96)
         }
-    }
-
-    static func formatClock(_ seconds: TimeInterval) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "00:00" }
-        let total = Int(seconds.rounded(.down))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%02d:%02d", minutes, secs)
-    }
-
-    static func formatClockWithHours(_ seconds: TimeInterval) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00:00" }
-        let total = Int(seconds.rounded(.down))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let secs = total % 60
-        return String(format: "%d:%02d:%02d", hours, minutes, secs)
     }
 }

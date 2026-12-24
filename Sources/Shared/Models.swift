@@ -461,7 +461,20 @@ public struct StewardStatus: Codable, Hashable, Sendable {
     public init() {}
 }
 
+public enum QualifyingClock: Codable, Hashable, Sendable {
+    case running(until: Date)
+    case stopped(seconds: Int)
+
+    public func secondsLeft(at date: Date) -> Int {
+        switch self {
+        case .running(let end): max(0, Int(ceil(end.timeIntervalSince(date))))
+        case .stopped(let seconds): seconds
+        }
+    }
+}
+
 public struct TimingSnapshot: Codable, Hashable, Sendable {
+    public let qualifyingClock: QualifyingClock?
     public let qualifyingPhase: String?
     public let qualifyingParticipants: Set<Int>?
 
@@ -501,6 +514,7 @@ public struct TimingSnapshot: Codable, Hashable, Sendable {
     }
 
     public init(
+        qualifyingClock: QualifyingClock? = nil,
         qualifyingPhase: String? = nil,
         qualifyingParticipants: Set<Int>? = nil,
         timestamp: Date = .distantPast,
@@ -516,6 +530,7 @@ public struct TimingSnapshot: Codable, Hashable, Sendable {
         activeMessages: [RaceControlMessage] = [],
         stewards: StewardStatus = .init()
     ) {
+        self.qualifyingClock = qualifyingClock
         self.qualifyingPhase = qualifyingPhase
         self.qualifyingParticipants = qualifyingParticipants
         self.timestamp = timestamp
@@ -788,6 +803,17 @@ public enum FollowerWindow: Codable, Hashable, Sendable {
 // MARK: - Formatting Helpers
 
 public enum TimingFormatter {
+    public static func formatElapsed(_ seconds: TimeInterval, alwaysShowHours: Bool = false) -> String {
+        let totalSeconds = max(0, Int(exactly: seconds.rounded(.down)) ?? 0)
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let secs = totalSeconds % 60
+        if alwaysShowHours || hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+        }
+        return String(format: "%02d:%02d", minutes, secs)
+    }
+
     public static func formatLapTime(_ seconds: TimeInterval?) -> String {
         guard let seconds, seconds.isFinite, seconds > 0 else { return "—:—.———" }
         let totalMillis = Int((seconds * 1000).rounded())

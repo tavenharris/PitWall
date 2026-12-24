@@ -502,7 +502,7 @@ public struct SpatialVideoPlayerView: View {
     private func replayTimeline(duration: Double) -> some View {
         let elapsed = min(duration, max(0, scrubTime ?? currentPlaybackTime))
         return HStack(spacing: 14) {
-            Text(VideoPlayerTheme.formatClock(elapsed))
+            Text(TimingFormatter.formatElapsed(elapsed))
             GeometryReader { geometry in
                 let width = max(1, geometry.size.width)
                 let progress = width * CGFloat(elapsed / duration)
@@ -525,7 +525,7 @@ public struct SpatialVideoPlayerView: View {
                     })
             }
             .frame(height: 48)
-            Text(VideoPlayerTheme.formatClock(duration))
+            Text(TimingFormatter.formatElapsed(duration))
         }
         .font(.caption.monospacedDigit().weight(.semibold))
         .foregroundStyle(.white)
@@ -535,7 +535,7 @@ public struct SpatialVideoPlayerView: View {
         .glassBackgroundEffect(in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Replay position")
-        .accessibilityValue("\(VideoPlayerTheme.formatClock(elapsed)) of \(VideoPlayerTheme.formatClock(duration))")
+        .accessibilityValue("\(TimingFormatter.formatElapsed(elapsed)) of \(TimingFormatter.formatElapsed(duration))")
         .accessibilityAdjustableAction { direction in
             seekReplay(to: elapsed + (direction == .increment ? 10 : -10), duration: duration)
         }
@@ -1062,7 +1062,7 @@ public struct SpatialVideoPlayerView: View {
                     )
                 }
                 if let cmd = coordinator.triggerManualSyncAll() {
-                    showSyncToast("Syncing feeds @ \(VideoPlayerTheme.formatClockWithHours(cmd.targetElapsedSeconds))")
+                    showSyncToast("Syncing feeds @ \(TimingFormatter.formatElapsed(cmd.targetElapsedSeconds, alwaysShowHours: true))")
                     return
                 }
             } else if !isMasterFeed, let coordinator = syncCoordinator, coordinator.hasMasterSignal {
@@ -1091,7 +1091,7 @@ public struct SpatialVideoPlayerView: View {
                 return
             } else {
                 syncDate = sessionAnchorDate.addingTimeInterval(liveElapsed)
-                sourceLabel = "Synced @ \(VideoPlayerTheme.formatClockWithHours(liveElapsed))"
+                sourceLabel = "Synced @ \(TimingFormatter.formatElapsed(liveElapsed, alwaysShowHours: true))"
             }
 
             onSyncTimestamp?(syncDate)
@@ -1166,7 +1166,7 @@ private struct TestPatternPlaceholderView: View {
                         .foregroundStyle(accentColor)
                 }
 
-                Text(VideoPlayerTheme.formatClock(elapsedSeconds))
+                Text(TimingFormatter.formatElapsed(elapsedSeconds))
                     .font(.system(size: 52, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white)
 
