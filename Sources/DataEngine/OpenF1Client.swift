@@ -120,7 +120,12 @@ public actor OpenF1Client {
         if let driverNumber {
             params.append(("driver_number", "=", "\(driverNumber)"))
         }
-        return try await get(path: "pit", parameters: params)
+        do {
+            return try await get(path: "pit", parameters: params)
+        } catch OpenF1Error.httpStatus(404, let body) where Self.isEmptyResultsBody(body) {
+            // Some sessions (Austin qualifying 11392) have timing but no pit records.
+            return []
+        }
     }
 
     public func fetchRaceControl(sessionKey: Int) async throws -> [OpenF1RaceControl] {

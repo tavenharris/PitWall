@@ -30,6 +30,11 @@ public struct OpenF1Session: Codable, Hashable, Sendable, Identifiable {
     public let dateStart: Date
     public let dateEnd: Date
     public let gmtOffset: String?
+    public let isCancelled: Bool
+
+    func eligibleForReplay(at now: Date) -> Bool {
+        !isCancelled && dateStart < dateEnd && dateEnd <= now
+    }
 
     enum CodingKeys: String, CodingKey {
         case sessionKey = "session_key"
@@ -45,6 +50,7 @@ public struct OpenF1Session: Codable, Hashable, Sendable, Identifiable {
         case dateStart = "date_start"
         case dateEnd = "date_end"
         case gmtOffset = "gmt_offset"
+        case isCancelled = "is_cancelled"
     }
 
     public init(
@@ -60,7 +66,8 @@ public struct OpenF1Session: Codable, Hashable, Sendable, Identifiable {
         year: Int,
         dateStart: Date,
         dateEnd: Date,
-        gmtOffset: String? = nil
+        gmtOffset: String? = nil,
+        isCancelled: Bool = false
     ) {
         self.sessionKey = sessionKey
         self.meetingKey = meetingKey
@@ -75,6 +82,7 @@ public struct OpenF1Session: Codable, Hashable, Sendable, Identifiable {
         self.dateStart = dateStart
         self.dateEnd = dateEnd
         self.gmtOffset = gmtOffset
+        self.isCancelled = isCancelled
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,6 +104,7 @@ public struct OpenF1Session: Codable, Hashable, Sendable, Identifiable {
             self.year = Calendar(identifier: .gregorian).component(.year, from: self.dateStart)
         }
         self.gmtOffset = try c.decodeIfPresent(String.self, forKey: .gmtOffset)
+        self.isCancelled = try c.decodeIfPresent(Bool.self, forKey: .isCancelled) ?? false
     }
 
     public func toSessionSummary(isDemo: Bool = false) -> SessionSummary {

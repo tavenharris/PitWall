@@ -38,7 +38,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     @State private var showingTimingTower = false
     @State private var syncFeedbackText: String?
 
-    private static var availableYears: [Int] { [2026, 2025, 2024] }
+    private static var availableYears: [Int] { [2025, 2026, 2027] }
 
     public init(
         store: Store,
@@ -124,12 +124,19 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                     if filteredSessions.isEmpty && (isLoadingSeason || store.isLoading) {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Loading \(selectedYear) OpenF1 race calendar…")
+                            Text("Loading \(String(selectedYear)) OpenF1 race calendar…")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 48)
+                    } else if store.errorMessage == nil && !store.availableSessions.contains(where: { !$0.isDemo && $0.year == selectedYear }) {
+                        ContentUnavailableView(
+                            "No \(String(selectedYear)) Replays Yet",
+                            systemImage: "calendar",
+                            description: Text("Sessions appear here after their scheduled end time.")
+                        )
+                        .padding(.vertical, 32)
                     } else if filteredSessions.isEmpty {
                         ContentUnavailableView(
                             "No Matching Sessions",
@@ -435,7 +442,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
         HStack(spacing: 12) {
             Picker("Season", selection: $selectedYear) {
                 ForEach(Self.availableYears, id: \.self) { year in
-                    Text("\(year) Season").tag(year)
+                    Text(String(year)).tag(year)
                 }
             }
             .pickerStyle(.segmented)
@@ -480,6 +487,8 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
         let isActive = (syncCoordinator.activeSession?.sessionKey ?? store.selectedSession?.sessionKey) == session.sessionKey
         let isLaunching = launchingSessionKey == session.sessionKey
         let hasSavedURL = syncCoordinator.savedVideoURL(for: session) != nil
+        let cornerRadius: CGFloat = 18
+        let cardShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         return Button {
             guard launchingSessionKey == nil else { return }
@@ -506,7 +515,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
 
                     Spacer()
 
-                    Text("\(session.year)")
+                    Text(String(session.year))
                         .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -542,18 +551,21 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                cardShape
                     .fill(isActive ? PitWallPalette.drsOpenGreen.opacity(0.12) : PitWallPalette.cardFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                cardShape
                     .strokeBorder(
                         isActive ? PitWallPalette.drsOpenGreen.opacity(0.55) : PitWallPalette.cardStroke,
                         lineWidth: isActive ? 1.2 : 0.8
                     )
             )
+            .contentShape(.interaction, cardShape)
         }
         .buttonStyle(.plain)
+        .buttonBorderShape(.roundedRectangle(radius: cornerRadius))
+        .contentShape(.hoverEffect, cardShape)
         .hoverEffect(.highlight)
     }
 

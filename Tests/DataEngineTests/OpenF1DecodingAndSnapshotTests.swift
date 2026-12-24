@@ -6,6 +6,22 @@ import PitWallShared
 
 @Suite("OpenF1 Decoding, TimingSnapshotBuilder & LiveTelemetryStore")
 struct OpenF1DecodingAndSnapshotTests {
+    @Test("Replay listings exclude future, ongoing and cancelled sessions")
+    func replayCalendar() throws {
+        let data = Data("""
+        [
+          {"session_key":1,"date_start":"2027-03-01T10:00:00Z","date_end":"2027-03-01T12:00:00Z"},
+          {"session_key":2,"date_start":"2027-03-01T10:00:00Z","date_end":"2027-03-01T12:00:00Z","is_cancelled":true}
+        ]
+        """.utf8)
+        let sessions = try OpenF1DateParser.makeDecoder().decode([OpenF1Session].self, from: data)
+        let end = sessions[0].dateEnd
+        #expect(!sessions[0].eligibleForReplay(at: end - 86400))
+        #expect(!sessions[0].eligibleForReplay(at: end - 1))
+        #expect(sessions[0].eligibleForReplay(at: end))
+        #expect(!sessions[1].eligibleForReplay(at: end + 86400))
+    }
+
     @Test("OpenF1DateParser handles fractional seconds, whole seconds, and offsets")
     func flexibleDateParsing() {
         let d1 = OpenF1DateParser.parse("2025-07-27T13:04:00.250+00:00")

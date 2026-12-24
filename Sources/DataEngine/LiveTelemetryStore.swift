@@ -385,7 +385,9 @@ public final class LiveTelemetryStore: TelemetryStore {
 
         do {
             let fetched = try await openF1Client.fetchSessions(year: year)
+            let now = Date()
             var summaries = fetched
+                .filter { $0.eligibleForReplay(at: now) }
                 .map { $0.toSessionSummary() }
                 .sorted { $0.dateStart > $1.dateStart }
 

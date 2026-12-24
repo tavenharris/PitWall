@@ -221,6 +221,26 @@ struct RateLimiterAndClientsTests {
         #expect(FileManager.default.fileExists(atPath: cacheURL.path))
     }
 
+    @Test("Austin qualifying can load without pit records while unrelated 404s still fail")
+    func emptyPitRecords() async throws {
+        let (session, cleanup) = MockURLProtocol.makeSession { request in
+            let url = request.url!
+            let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+            let detail = url.query == "session_key=11392" ? "No results found." : "Not Found"
+            return (response, Data(#"{"detail":"\#(detail)"}"#.utf8))
+        }
+        defer { cleanup() }
+        let client = OpenF1Client(session: session)
+        let pits = try await client.fetchPitStops(sessionKey: 11392)
+        #expect(pits.isEmpty)
+        await #expect(throws: OpenF1Error.self) {
+            try await client.fetchPitStops(sessionKey: 99999)
+        }
+        await #expect(throws: OpenF1Error.self) {
+            try await client.fetchLaps(sessionKey: 11392)
+        }
+    }
+
     @Test("OpenF1Client attaches Bearer token, comparison operators, and handles chunked 404 empty windows")
     func openF1ClientRequestsAndChunking() async throws {
         let capturedURLs = LockedBox<[String]>([])
