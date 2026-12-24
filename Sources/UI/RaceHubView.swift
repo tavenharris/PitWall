@@ -1,3 +1,4 @@
+import PitWallDataEngine
 import PitWallShared
 import SwiftUI
 
@@ -27,6 +28,9 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     private let onOpenOnboard: (DriverInfo) -> Void
     private let onOpenSettings: () -> Void
     private let isF1TVAuthenticated: Bool
+    private let onConnectLive: () async throws -> Void
+    @State private var checkingLive = false
+    @State private var liveNotice: String?
     private let onSignInF1TV: (() -> Void)?
 
     @State private var selectedYear: Int = 2026
@@ -43,6 +47,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     public init(
         store: Store,
         syncCoordinator: PlaybackSyncCoordinator,
+        onConnectLive: @escaping () async throws -> Void,
         onSelectRace: @escaping (SessionSummary) async -> Void,
         onOpenWorldFeed: @escaping () -> Void,
         onOpenTrackVolume: @escaping () -> Void,
@@ -55,6 +60,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
     ) {
         self.store = store
         self.syncCoordinator = syncCoordinator
+        self.onConnectLive = onConnectLive
         self.onSelectRace = onSelectRace
         self.onOpenWorldFeed = onOpenWorldFeed
         self.onOpenTrackVolume = onOpenTrackVolume
@@ -124,7 +130,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                     if filteredSessions.isEmpty && (isLoadingSeason || store.isLoading) {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Loading \(String(selectedYear)) OpenF1 race calendar…")
+                            Text("Loading \(String(selectedYear)) F1 race calendar…")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -167,6 +173,34 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             .navigationTitle("PitWall Race Hub")
             .searchable(text: $searchText, prompt: "Search country, circuit, or session")
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        if !isF1TVAuthenticated {
+                            onSignInF1TV?()
+                            return
+                        }
+                        checkingLive = true
+                        Task {
+                            defer { checkingLive = false }
+                            do {
+                                try await onConnectLive()
+                                showingTimingTower = true
+                            } catch {
+                                liveNotice = (error as? F1TimingConnection.Failure)?.localizedDescription
+                                    ?? "Couldn’t connect to F1 timing. Check your network and try again."
+                            }
+                        }
+                    } label: {
+                        if checkingLive {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Live Timing", systemImage: "dot.radiowaves.left.and.right")
+                                .labelStyle(.titleAndIcon)
+                        }
+                    }
+                    .disabled(checkingLive || launchingSessionKey != nil)
+                    .help("Check F1 TV for a live session")
+                }
                 if let onSignInF1TV {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(action: onSignInF1TV) {
@@ -188,6 +222,13 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             }
         }
         .glassBackgroundEffect()
+        .alert("F1 Live Timing", isPresented: Binding(
+            get: { liveNotice != nil }, set: { if !$0 { liveNotice = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(liveNotice ?? "")
+        }
         .onDisappear { showingTimingTower = false }
         .onAppear {
             if !hasUserChangedYear, let firstNonDemo = store.availableSessions.first(where: { !$0.isDemo }) {
@@ -321,7 +362,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text("ACTIVE RACE")
+                        Text(store.syncClock.playbackMode.isLive ? "F1 LIVE TIMING" : "ACTIVE RACE")
                             .font(.race(10))
                             .tracking(0.8)
                             .foregroundStyle(PitWallPalette.drsOpenGreen)
@@ -335,7 +376,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
 
                     HStack(spacing: 12) {
                         Label(
-                            store.isLoading ? "Loading OpenF1 telemetry…" : "\(store.drivers.count) drivers loaded",
+                            store.isLoading ? "Loading F1 telemetry…" : "\(store.drivers.count) drivers loaded",
                             systemImage: store.isLoading ? "arrow.triangle.2.circlepath" : "checkmark.circle.fill"
                         )
                         .font(.caption.weight(.medium))
@@ -355,6 +396,9 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                 Spacer()
 
                 VStack(alignment: .trailing, spacing: 6) {
+                    if store.syncClock.playbackMode.isLive {
+                        Button("Return to Timing") { showingTimingTower = true }
+                    }
                     Button {
                         if let cmd = syncCoordinator.triggerManualSyncAll() {
                             let totalSec = max(0, Int(cmd.targetElapsedSeconds.rounded(.down)))
@@ -493,7 +537,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
         let cardShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         return Button {
-            guard launchingSessionKey == nil else { return }
+            guard !checkingLive, launchingSessionKey == nil else { return }
             launchingSessionKey = session.sessionKey
             Task {
                 showingTimingTower = true

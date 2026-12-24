@@ -19,7 +19,11 @@ struct PitWallSpatialApp: App {
     @MainActor
     init() {
         let initialSettings = AppSettingsStore()
-        _store = State(initialValue: LiveTelemetryStore())
+        _store = State(initialValue: LiveTelemetryStore(f1Token: {
+            let auth = F1TVSessionAuth.shared
+            guard await auth.refreshFromWebCookies(), auth.isAuthenticated else { return nil }
+            return auth.subscriptionToken
+        }))
         _settings = State(initialValue: initialSettings)
         _syncCoordinator = State(initialValue: PlaybackSyncCoordinator(defaultURL: initialSettings.resolvedF1TVURL))
     }
@@ -221,9 +225,9 @@ struct PitWallSpatialApp: App {
         guard !hasFetchedPastSeasons else { return }
         hasFetchedPastSeasons = true
 
-        appLogger.notice("Prefetching OpenF1 historical sessions (2026 -> 2025 fallback)...")
+        appLogger.notice("Prefetching F1 historical sessions (2026 -> 2025 fallback)...")
         await store.refreshSessions(year: 2026)
-        if !store.availableSessions.contains(where: { !$0.isDemo }) {
+        if store.errorMessage == nil, !store.availableSessions.contains(where: { !$0.isDemo }) {
             appLogger.notice("No 2026 sessions returned; falling back to 2025 season.")
             await store.refreshSessions(year: 2025)
         }
@@ -317,6 +321,17 @@ private struct RaceHubSceneContainer: View {
         RaceHubView(
             store: store,
             syncCoordinator: syncCoordinator,
+            onConnectLive: {
+                guard await f1Auth.refreshFromWebCookies(), f1Auth.isAuthenticated,
+                      let token = f1Auth.subscriptionToken else {
+                    throw F1TimingConnection.Failure.rejected(401)
+                }
+                let session = try await store.connectF1Timing(token: token, delay: settings.preferredDelayOffset)
+                let match = await catalogClient.resolveRaceURL(for: session)
+                syncCoordinator.activateRace(session, videoURL: match?.url ?? settings.resolvedF1TVURL,
+                                             isDirectVideoURL: match != nil)
+                openCompanions()
+            },
             onSelectRace: { session in
                 await launchRace(session)
             },
@@ -353,7 +368,9 @@ private struct RaceHubSceneContainer: View {
             }
         )
         .sheet(isPresented: $showingLoginSheet) {
-            F1TVLoginSheetView(auth: f1Auth)
+            F1TVLoginSheetView(auth: f1Auth) {
+                Task { await store.refreshSessions(year: store.requestedYear) }
+            }
         }
         .task {
             await f1Auth.refreshFromWebCookies()
@@ -363,7 +380,7 @@ private struct RaceHubSceneContainer: View {
     @MainActor
     private func launchRace(_ session: SessionSummary) async {
         // Returning from the picker must not reset the master clock or reload the replay.
-        if store.errorMessage == nil,
+        if !store.syncClock.playbackMode.isLive, store.errorMessage == nil,
            syncCoordinator.canResumeRace(session.sessionKey, loadedSessionKey: store.selectedSession?.sessionKey) {
             openCompanions()
             return
@@ -468,8 +485,16 @@ private struct TimingTowerContainer: View {
         .toolbar {
             if let session = store.selectedSession, !session.isDemo {
                 ToolbarItem(placement: .topBarTrailing) {
-                    RaceTimingSyncControls(store: store, coordinator: syncCoordinator)
-                        .id(session.sessionKey)
+                    if store.syncClock.playbackMode.isLive {
+                        Button {
+                            openWindow(id: PitWallConstants.settingsWindowID)
+                        } label: {
+                            Label("Live Delay", systemImage: "clock.arrow.circlepath")
+                        }
+                    } else {
+                        RaceTimingSyncControls(store: store, coordinator: syncCoordinator)
+                            .id(session.sessionKey)
+                    }
                 }
             }
         }
@@ -506,7 +531,7 @@ private struct TimingTowerContainer: View {
                 .buttonStyle(.bordered)
                 .hoverEffect(.highlight)
                 .popover(isPresented: $showingGraphPicker) {
-                    GraphPickerPopoverView(session: store.selectedSession) { kind in
+                    GraphPickerPopoverView(session: store.selectedSession, isLive: store.syncClock.playbackMode.isLive) { kind in
                         showingGraphPicker = false
                         openWindow(id: PitWallConstants.graphsWindowID, value: kind)
                     }

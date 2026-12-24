@@ -6,10 +6,12 @@ import SwiftUI
 @MainActor
 public struct GraphPickerPopoverView: View {
     private let session: SessionSummary?
+    private let isLive: Bool
     private let onSelect: (RaceGraphKind) -> Void
 
-    public init(session: SessionSummary? = nil, onSelect: @escaping (RaceGraphKind) -> Void) {
+    public init(session: SessionSummary? = nil, isLive: Bool = false, onSelect: @escaping (RaceGraphKind) -> Void) {
         self.session = session
+        self.isLive = isLive
         self.onSelect = onSelect
     }
 
@@ -23,7 +25,7 @@ public struct GraphPickerPopoverView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 2)
 
-            ForEach(RaceGraphKind.available(for: session)) { kind in
+            ForEach(RaceGraphKind.available(for: session, isLive: isLive)) { kind in
                 Button {
                     onSelect(kind)
                 } label: {
@@ -146,7 +148,7 @@ public struct RaceGraphWindowView<Store: TelemetryStore>: View {
     }
 
     public var body: some View {
-        if RaceGraphKind.available(for: store.selectedSession).contains(kind) {
+        if RaceGraphKind.available(for: store.selectedSession, isLive: store.syncClock.playbackMode.isLive).contains(kind) {
             graphContent
         } else {
             Color.clear.onAppear {

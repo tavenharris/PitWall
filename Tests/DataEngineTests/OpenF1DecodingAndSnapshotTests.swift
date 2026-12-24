@@ -283,8 +283,7 @@ struct OpenF1DecodingAndSnapshotTests {
         )
 
         let data = try OpenF1DateParser.makeEncoder().encode(sample)
-        let mockTransport = MockLiveTransport()
-        let store = LiveTelemetryStore(liveTransport: mockTransport, loopsReplay: true)
+        let store = LiveTelemetryStore(loopsReplay: true)
         try store.loadBundledDemo(data: data)
 
         #expect(store.circuit?.name == "Spa")
@@ -316,15 +315,4 @@ struct OpenF1DecodingAndSnapshotTests {
         store.syncToBroadcast()
         #expect(store.syncClock.delayOffsetSeconds == -45.0)
     }
-}
-
-private final class MockLiveTransport: LiveTelemetryTransport, @unchecked Sendable {
-    func connect(sessionKey: Int?, apiToken: String?) -> AsyncStream<LiveTelemetryPacket> {
-        AsyncStream { continuation in
-            continuation.yield(.status("Mock connected"))
-            continuation.finish()
-        }
-    }
-
-    func disconnect() {}
 }

@@ -10,8 +10,8 @@ private let dataEngineLogger = Logger(subsystem: "com.pitwallspatial.app", categ
 ///
 /// Supports:
 /// - Instant offline playback via `loadBundledDemo(from:)` / `loadBundledDemo(data:)`
-/// - Historical replay (2024–2026) via `refreshSessions(year:)` and `loadSession(_:)`
-/// - Live ingestion via `LiveTelemetryTransport` with configurable `-90s...0s` broadcast delay buffer
+/// - F1 archive playback via `refreshSessions(year:)` and `loadSession(_:)`
+/// - Live ingestion via F1 Live Timing with configurable `-90s...0s` broadcast delay buffer
 /// - O(log n) lock-protected spline interpolation suitable for 90fps frame queries without SwiftUI churn
 @MainActor
 @Observable
@@ -35,14 +35,21 @@ public final class LiveTelemetryStore: TelemetryStore {
     /// Minimum interval between `TimingSnapshotBuilder.build(...)` updates during tick advances (~5 Hz).
     @ObservationIgnored public var timingRebuildInterval: TimeInterval = 0.2
 
-    @ObservationIgnored private let openF1Client: OpenF1Client
+    @ObservationIgnored private let archive: F1Archive
+    @ObservationIgnored private var replay: F1ArchiveReplay?
+    @ObservationIgnored private var calendarGeneration = 0
+    public private(set) var requestedYear = 2026
     @ObservationIgnored private let circuitClient: MultiViewerCircuitClient
-    @ObservationIgnored private let liveTransport: LiveTelemetryTransport
-    @ObservationIgnored private let ringBuffer: TelemetryRingBuffer
+    @ObservationIgnored private let replayBuffer: TelemetryRingBuffer
+    @ObservationIgnored private var directTiming: F1LiveTiming?
+    @ObservationIgnored private var directClock: Task<Void, Never>?
+    private var ringBuffer: TelemetryRingBuffer {
+        guard let directTiming, let start = directTiming.subscribedAt,
+              syncClock.effectiveTimestamp() >= start else { return replayBuffer }
+        return directTiming.buffer
+    }
 
     @ObservationIgnored private var retirementTimes: [Int: Date] = [:]
-    @ObservationIgnored private var intervalTask: Task<Void, Never>?
-    @ObservationIgnored private var replayIntervals: ReplayIntervals?
     @ObservationIgnored private var positionHistory: [OpenF1Position] = []
     @ObservationIgnored private var laps: [OpenF1Lap] = []
     @ObservationIgnored private var stints: [OpenF1Stint] = []
@@ -65,16 +72,14 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private var fallbackMedianLapSeconds: TimeInterval = 90.0
 
     public init(
-        openF1Client: OpenF1Client = OpenF1Client(),
+        f1Token: @escaping @MainActor @Sendable () async -> String? = { nil },
         circuitClient: MultiViewerCircuitClient = MultiViewerCircuitClient(),
-        liveTransport: LiveTelemetryTransport = OpenF1LiveClient(),
         ringBuffer: TelemetryRingBuffer = TelemetryRingBuffer(),
         loopsReplay: Bool = true
     ) {
-        self.openF1Client = openF1Client
+        self.archive = F1Archive(token: f1Token)
         self.circuitClient = circuitClient
-        self.liveTransport = liveTransport
-        self.ringBuffer = ringBuffer
+        self.replayBuffer = ringBuffer
         self.loopsReplay = loopsReplay
         self.syncClock = SyncClockState(
             playbackMode: .replay(sessionKey: PitWallConstants.demoSessionKey),
@@ -116,8 +121,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         }
 
         retirementTimes = [:]
-        intervalTask?.cancel()
-        replayIntervals = nil
+        replay = nil
         positionHistory = []
         laps = sample.laps
         stints = sample.stints
@@ -254,10 +258,10 @@ public final class LiveTelemetryStore: TelemetryStore {
         )
     }
 
-    /// Returns the earliest recorded `date_start` across drivers for `lapNumber` (useful for
-    /// calibrating F1 TV's pre-race intro offset via "Lights Out" or "Match Lap X").
+    /// Use the official start marker for lights out and the leader’s lap starts thereafter.
     public func lapStartTimestamp(for lapNumber: Int) -> Date? {
-        laps
+        if lapNumber == 1, let replay { return replay.start }
+        return laps
             .filter { $0.lapNumber == lapNumber }
             .compactMap(\.dateStart)
             .min()
@@ -378,27 +382,26 @@ public final class LiveTelemetryStore: TelemetryStore {
     // MARK: - Historical Session Loading
 
     public func refreshSessions(year: Int) async {
+        requestedYear = year
+        calendarGeneration += 1
+        let generation = calendarGeneration
         isLoading = true
         errorMessage = nil
         statusMessage = "Fetching \(year) sessions..."
-        defer { isLoading = false }
+        defer { if generation == calendarGeneration { isLoading = false } }
 
         do {
-            let fetched = try await openF1Client.fetchSessions(year: year)
-            let now = Date()
-            var summaries = fetched
-                .filter { $0.eligibleForReplay(at: now) }
-                .map { $0.toSessionSummary() }
-                .sorted { $0.dateStart > $1.dateStart }
-
+            var summaries = try await archive.calendar(year: year)
+            guard generation == calendarGeneration else { return }
             if let demo = cachedDemoSample?.session,
                !summaries.contains(where: { $0.sessionKey == demo.sessionKey }) {
                 summaries.insert(demo, at: 0)
             }
             availableSessions = summaries
             statusMessage = "Loaded \(summaries.count) sessions"
-            dataEngineLogger.notice("Loaded \(summaries.count, privacy: .public) OpenF1 sessions for \(year, privacy: .public).")
+            dataEngineLogger.notice("Loaded \(summaries.count, privacy: .public) F1 sessions for \(year, privacy: .public).")
         } catch {
+            guard generation == calendarGeneration else { return }
             errorMessage = error.localizedDescription
             statusMessage = "Failed to fetch sessions"
             dataEngineLogger.error("Failed to fetch \(year, privacy: .public) sessions: \(error.localizedDescription, privacy: .public)")
@@ -407,14 +410,18 @@ public final class LiveTelemetryStore: TelemetryStore {
 
     public func loadSession(_ session: SessionSummary) async {
         stopLiveMode()
-        intervalTask?.cancel()
         windowFetchTask?.cancel()
         windowFetchTask = nil
         pendingWindow = nil
         sessionGeneration += 1
         let activeGeneration = sessionGeneration
         switchingSession = true
-        defer { if activeGeneration == sessionGeneration { switchingSession = false } }
+        defer {
+            if activeGeneration == sessionGeneration {
+                switchingSession = false
+                isLoading = false
+            }
+        }
         errorMessage = nil
 
         if session.isDemo, let demo = cachedDemoSample, demo.session.sessionKey == session.sessionKey {
@@ -425,7 +432,6 @@ public final class LiveTelemetryStore: TelemetryStore {
         isLoading = true
         statusMessage = "Loading \(session.displayTitle)..."
         dataEngineLogger.notice("loadSession start: key=\(session.sessionKey, privacy: .public) circuit=\(session.circuitKey, privacy: .public) title=\(session.displayTitle, privacy: .public)")
-        defer { isLoading = false }
 
         do {
             // Load circuit geometry (cached on disk after first fetch), falling back across nearby years.
@@ -452,121 +458,31 @@ public final class LiveTelemetryStore: TelemetryStore {
                 throw lastCircuitError ?? OpenF1Error.missingData("No circuit geometry for key \(session.circuitKey)")
             }
 
-            let fetchedDrivers = try await openF1Client.fetchDrivers(sessionKey: session.sessionKey)
-            let fetchedLaps = try await openF1Client.fetchLaps(sessionKey: session.sessionKey)
-            let fetchedPositions: [OpenF1Position]
-            do {
-                fetchedPositions = try await openF1Client.fetchPositions(sessionKey: session.sessionKey)
-                dataEngineLogger.notice("Loaded \(fetchedPositions.count, privacy: .public) position updates for \(session.sessionKey, privacy: .public)")
-            } catch {
-                dataEngineLogger.warning("Using estimated order: \(error.localizedDescription, privacy: .public)")
-                fetchedPositions = []
-            }
-            let fetchedStints = try await openF1Client.fetchStints(sessionKey: session.sessionKey)
-            let fetchedPits = try await openF1Client.fetchPitStops(sessionKey: session.sessionKey)
-            var results: [OpenF1Result] = []
-            let isRace = session.sessionType.lowercased() == "race" || session.sessionName.lowercased() == "sprint"
-            if isRace {
-                do {
-                    results = try await openF1Client.fetchResults(sessionKey: session.sessionKey)
-                } catch {
-                    dataEngineLogger.warning("Results unavailable, using race control for retirements")
-                }
-            }
-            let fetchedRC = try await openF1Client.fetchRaceControl(sessionKey: session.sessionKey)
-
+            let result = try await archive.replay(session)
             guard activeGeneration == sessionGeneration else { return }
-
             let fullStart = session.dateStart
-            let fullEnd = Self.resolveActualSessionEnd(
-                scheduledStart: fullStart,
-                scheduledEnd: session.dateEnd,
-                laps: fetchedLaps,
-                positions: fetchedPositions,
-                pitStops: fetchedPits,
-                raceControl: fetchedRC
-            )
-            let fullDuration = fullEnd.timeIntervalSince(fullStart)
-            let initialSpan = min(fullDuration, 120.0)
-
-            // Prefer starting at green-flag racing (lap 2, or first valid lap start) so cars are immediately moving,
-            // while exposing the FULL session timeline (0:00 ... 2:00:00+) for scrubbing and video sync!
-            let lapStartCandidate = fetchedLaps
-                .compactMap { lap -> (Int, Date)? in
-                    guard let date = lap.dateStart, date >= fullStart, date <= fullEnd else { return nil }
-                    return (lap.lapNumber, date)
-                }
-                .sorted { $0.0 < $1.0 }
-            let periods = session.isQualifying ? QualifyingPeriod.periods(
-                messages: fetchedRC, scheduledStart: fullStart,
-                sprint: session.sessionName.localizedCaseInsensitiveContains("sprint"), laps: fetchedLaps
-            ) : []
-            let preferredStart = periods.first?.start ?? lapStartCandidate.first(where: { $0.0 >= 2 })?.1
-                ?? lapStartCandidate.first?.1
-                ?? fullStart
-            let windowStart = min(preferredStart, max(fullStart, fullEnd.addingTimeInterval(-initialSpan)))
-            let windowEnd = min(fullEnd, windowStart.addingTimeInterval(initialSpan))
-
-            var fetchedLocations = try await openF1Client.fetchChunkedLocations(
-                sessionKey: session.sessionKey,
-                from: windowStart,
-                to: windowEnd,
-                chunkDurationSeconds: 60.0
-            )
-            var activeStart = windowStart
-            var activeEnd = windowEnd
-
-            // Fall back to raw session start if the lap-aligned slice returned no location packets.
-            if fetchedLocations.isEmpty && windowStart != fullStart {
-                activeStart = fullStart
-                activeEnd = min(fullEnd, fullStart.addingTimeInterval(initialSpan))
-                fetchedLocations = try await openF1Client.fetchChunkedLocations(
-                    sessionKey: session.sessionKey,
-                    from: activeStart,
-                    to: activeEnd,
-                    chunkDurationSeconds: 60.0
-                )
-            }
-
-            let fetchedCarData = try await openF1Client.fetchChunkedCarData(
-                sessionKey: session.sessionKey,
-                from: activeStart,
-                to: activeEnd,
-                chunkDurationSeconds: 60.0
-            )
-
+            let fullEnd = result.end
+            let activeStart = max(fullStart, min(result.start, fullEnd - 1))
+            let activeEnd = min(fullEnd, activeStart + 150)
+            let (locations, cars) = try await result.samples.window(activeStart...activeEnd)
             guard activeGeneration == sessionGeneration else { return }
-
+            replay = result
             selectedSession = session
             circuit = loadedCircuit
-            setDrivers(fetchedDrivers.map { $0.toDriverInfo() })
-            positionHistory = fetchedPositions
-            // Race replays show a dash while waiting for recorded times, never a distance estimate.
-            replayIntervals = isRace ? ReplayIntervals([]) : nil
-            if isRace {
-                intervalTask = Task { [weak self, openF1Client] in
-                    do {
-                        let history = try await openF1Client.fetchIntervals(sessionKey: session.sessionKey)
-                        guard let self, !Task.isCancelled, self.sessionGeneration == activeGeneration else { return }
-                        self.replayIntervals = history
-                        self.rebuildTimingSnapshot(at: self.syncClock.effectiveTimestamp())
-                        dataEngineLogger.notice("Loaded recorded intervals for \(session.sessionKey, privacy: .public)")
-                    } catch {
-                        guard !Task.isCancelled else { return }
-                        dataEngineLogger.warning("Race intervals unavailable: \(error.localizedDescription, privacy: .public)")
-                    }
-                }
-            }
-            laps = fetchedLaps
-            stints = fetchedStints
-            pitStops = fetchedPits
-            qualifyingPeriods = periods
-            raceControl = fetchedRC
-            retirementTimes = OpenF1Result.retirementTimes(results: results, laps: fetchedLaps, messages: fetchedRC)
+            setDrivers(result.drivers)
+            positionHistory = result.positions
+            laps = result.laps
+            stints = result.stints
+            pitStops = result.pits
+            raceControl = result.control
+            qualifyingPeriods = session.isQualifying ? QualifyingPeriod.periods(
+                messages: raceControl, scheduledStart: fullStart,
+                sprint: session.sessionName.localizedCaseInsensitiveContains("sprint"), laps: laps
+            ) : []
+            retirementTimes = OpenF1Result.retirementTimes(results: [], laps: laps, messages: raceControl)
             rebuildPositionFallbackIndex()
-
             loadedWindow = nil
-            installWindow(activeStart...activeEnd, locations: fetchedLocations, cars: fetchedCarData)
+            installWindow(activeStart...activeEnd, locations: locations, cars: cars)
 
             syncClock = SyncClockState(
                 playbackMode: .replay(sessionKey: session.sessionKey),
@@ -586,8 +502,9 @@ public final class LiveTelemetryStore: TelemetryStore {
 
             refreshSnapshotsNow()
             statusMessage = "Loaded \(session.displayTitle) (full timeline ready)"
-            dataEngineLogger.notice("loadSession success: key=\(session.sessionKey, privacy: .public) drivers=\(fetchedDrivers.count, privacy: .public) laps=\(fetchedLaps.count, privacy: .public) locs=\(fetchedLocations.count, privacy: .public) cars=\(fetchedCarData.count, privacy: .public) fullDuration=\(fullDuration, format: .fixed(precision: 0))s")
+            dataEngineLogger.notice("F1 replay loaded: \(session.sessionKey) with \(result.drivers.count) drivers")
         } catch {
+            guard activeGeneration == sessionGeneration else { return }
             errorMessage = error.localizedDescription
             statusMessage = "Failed to load session"
             dataEngineLogger.error("loadSession FAILED for \(session.sessionKey, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -596,8 +513,7 @@ public final class LiveTelemetryStore: TelemetryStore {
 
     // MARK: - On-Demand Sliding-Window Telemetry Buffering
 
-    /// Ensures OpenF1 telemetry (`location` + `car_data`) is buffered around `timestamp`
-    /// so scrubbing anywhere inside a full 2-hour race works smoothly without fetching the whole race upfront.
+    /// Expand only the requested slice of the compressed F1 archive.
     public func ensureWindowLoaded(around timestamp: Date, radiusBefore: TimeInterval = 30.0, radiusAfter: TimeInterval = 150.0) async {
         guard let session = selectedSession, !session.isDemo else { return }
         guard case .replay = syncClock.playbackMode else { return }
@@ -615,21 +531,9 @@ public final class LiveTelemetryStore: TelemetryStore {
         statusMessage = String(format: "Buffering telemetry %02d:%02d…", elapsedMin, elapsedSec)
 
         do {
-            let locs = try await openF1Client.fetchChunkedLocations(
-                sessionKey: session.sessionKey,
-                from: desiredStart,
-                to: desiredEnd,
-                chunkDurationSeconds: 60.0
-            )
+            guard let replay else { return }
+            let (locs, cars) = try await replay.samples.window(desiredStart...desiredEnd)
             guard generation == sessionGeneration, !Task.isCancelled else { return }
-            let cars = try await openF1Client.fetchChunkedCarData(
-                sessionKey: session.sessionKey,
-                from: desiredStart,
-                to: desiredEnd,
-                chunkDurationSeconds: 60.0
-            )
-            guard generation == sessionGeneration, !Task.isCancelled else { return }
-
             installWindow(desiredStart...desiredEnd, locations: locs, cars: cars)
             refreshSnapshotsNow()
             statusMessage = "Loaded \(session.displayTitle)"
@@ -698,69 +602,100 @@ public final class LiveTelemetryStore: TelemetryStore {
 
     // MARK: - Live Mode Ingestion
 
-    public func startLiveMode(apiToken: String?) async {
-        stopLiveMode()
-        errorMessage = nil
-
-        await openF1Client.setAPIToken(apiToken)
-
-        retirementTimes = [:]
-        intervalTask?.cancel()
-        replayIntervals = nil
-        positionHistory = []
-        syncClock.playbackMode = .live
-        syncClock.delayOffsetSeconds = SyncClockState.defaultLiveDelaySeconds
-        syncClock.isPlaying = true
-        statusMessage = "Connecting to live telemetry..."
-
-        let stream = liveTransport.connect(
-            sessionKey: selectedSession?.sessionKey,
-            apiToken: apiToken
-        )
-
-        liveTask = Task { [weak self] in
-            for await packet in stream {
-                guard !Task.isCancelled, let self else { break }
-                self.handleLivePacket(packet)
-            }
+    /// Keep the current replay intact until F1 confirms a current session.
+    public func connectF1Timing(token: String, delay: TimeInterval) async throws -> SessionSummary {
+        let connection = F1TimingConnection().messages(token: token)
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(20))
+            connection.cancel()
         }
+        let board = F1LiveTiming()
+        let generation = sessionGeneration
+        var installed = false
+        defer {
+            timeout.cancel()
+            if !installed { connection.cancel() }
+        }
+        for try await message in connection.stream {
+            try board.receive(message)
+            guard board.subscribedAt != nil else { continue }
+            timeout.cancel()
+            let session = try board.activeSession()
+            var layout: CircuitLayout?
+            for year in [session.year, session.year - 1, session.year - 2] {
+                try Task.checkCancellation()
+                if let found = try? await circuitClient.fetchCircuit(circuitKey: session.circuitKey, year: year) {
+                    layout = found
+                    break
+                }
+            }
+            try Task.checkCancellation()
+            guard generation == sessionGeneration, !switchingSession else { throw CancellationError() }
+            stopLiveMode()
+            sessionGeneration += 1
+            windowFetchTask?.cancel()
+            replay = nil
+            windowFetchTask = nil
+            pendingWindow = nil
+            loadedWindow = nil
+            positionHistory = []
+            retirementTimes = [:]
+            laps = []
+            stints = []
+            pitStops = []
+            qualifyingPeriods = []
+            raceControl = []
+            replayBuffer.clear()
+            directTiming = board
+            selectedSession = session
+            selectedDriverNumber = nil
+            circuit = layout
+            rebuildPositionFallbackIndex()
+            setDrivers(board.drivers)
+            errorMessage = layout == nil ? "Live timing connected. Track geometry unavailable." : nil
+            statusMessage = "Connected to F1 Live Timing"
+            syncClock = SyncClockState(playbackMode: .live, sessionStartTime: session.dateStart,
+                                       sessionEndTime: session.dateEnd, delayOffsetSeconds: delay)
+            refreshSnapshotsNow()
+            installed = true
+            liveTask = Task { [weak self] in
+                defer { connection.cancel() }
+                do {
+                    for try await packet in connection.stream {
+                        guard !Task.isCancelled, let self, self.directTiming === board else { return }
+                        try board.receive(packet)
+                        if board.lastStatus == "Ends" || board.lastStatus == "Finalised" {
+                            self.statusMessage = "F1 session ended"
+                            self.errorMessage = "F1 timing has ended. Return to Race Hub to select another session."
+                            return
+                        }
+                        if board.drivers != self.drivers { self.setDrivers(board.drivers) }
+                    }
+                } catch {}
+                guard !Task.isCancelled, let self, self.directTiming === board else { return }
+                self.errorMessage = F1TimingConnection.Failure.disconnected.localizedDescription
+                self.statusMessage = "F1 timing disconnected"
+            }
+            // Timing continues even with both 3D windows closed.
+            directClock = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard !Task.isCancelled, let self, self.directTiming === board else { return }
+                    self.refreshSnapshotsNow()
+                }
+            }
+            return session
+        }
+        throw F1TimingConnection.Failure.disconnected
     }
 
     /// Cancels any active live streaming connection.
     public func stopLiveMode() {
+        directClock?.cancel()
+        directClock = nil
+        directTiming = nil
         liveTask?.cancel()
         liveTask = nil
-        liveTransport.disconnect()
-    }
-
-    private func handleLivePacket(_ packet: LiveTelemetryPacket) {
-        switch packet {
-        case .location(let loc):
-            ringBuffer.appendLocation(loc)
-        case .carData(let car):
-            ringBuffer.appendCarData(car)
-        case .raceControl(let rc):
-            raceControl.append(rc)
-            retirementTimes.merge(OpenF1Result.retirementTimes(results: [], laps: [], messages: [rc]), uniquingKeysWith: min)
-            refreshSnapshotsNow()
-        case .lap(let lap):
-            if let idx = laps.firstIndex(where: { $0.driverNumber == lap.driverNumber && $0.lapNumber == lap.lapNumber }) {
-                laps[idx] = lap
-            } else {
-                laps.append(lap)
-            }
-            rebuildTimingSnapshot(at: syncClock.effectiveTimestamp())
-        case .stint(let stint):
-            if let idx = stints.firstIndex(where: { $0.driverNumber == stint.driverNumber && $0.stintNumber == stint.stintNumber }) {
-                stints[idx] = stint
-            } else {
-                stints.append(stint)
-            }
-        case .pit(let pit):
-            pitStops.append(pit)
-        case .status(let text):
-            statusMessage = text
-        }
     }
 
     // MARK: - Private Snapshot Helpers
@@ -778,7 +713,12 @@ public final class LiveTelemetryStore: TelemetryStore {
     }
 
     private func rebuildTimingSnapshot(at target: Date) {
-        timingSnapshot = TimingSnapshotBuilder.build(
+        if let directTiming {
+            timingSnapshot = directTiming.snapshot(at: target)
+            return
+        }
+        let period = qualifyingPeriods.last { $0.start <= target } ?? qualifyingPeriods.first
+        let base = TimingSnapshotBuilder.build(
             at: target,
             drivers: drivers,
             laps: laps,
@@ -788,10 +728,10 @@ public final class LiveTelemetryStore: TelemetryStore {
             circuit: circuit,
             ringBuffer: ringBuffer,
             positionHistory: positionHistory,
-            replayIntervals: replayIntervals,
             retirementTimes: retirementTimes,
-            qualifying: qualifyingPeriods.last { $0.start <= target } ?? qualifyingPeriods.first
+            qualifying: period
         )
+        timingSnapshot = replay?.snapshot(at: target, base: base, period: period) ?? base
     }
 
     // MARK: - Actual Session End & Lap-Progress Position Fallback

@@ -343,32 +343,18 @@ public struct TireCompoundBadge: View {
 
 // MARK: - App Settings Store
 
-/// Persistent `UserDefaults`-backed configuration store for OpenF1, F1 TV, and default sync delay.
+/// Persistent `UserDefaults`-backed configuration store for F1 TV, and default sync delay.
 @MainActor
 @Observable
 public final class AppSettingsStore {
     public enum Keys {
         public static let telemetryUnits = "com.pitwallspatial.settings.telemetryUnits"
-        public static let openF1APIToken = "com.pitwallspatial.settings.openF1APIToken"
-        public static let openF1WebSocketURL = "com.pitwallspatial.settings.openF1WebSocketURL"
         public static let preferredDelayOffset = "com.pitwallspatial.settings.preferredDelayOffset"
         public static let f1TVBaseURL = "com.pitwallspatial.settings.f1TVBaseURL"
     }
 
     public var telemetryUnits: TelemetryUnits {
         didSet { defaults.set(telemetryUnits.rawValue, forKey: Keys.telemetryUnits) }
-    }
-
-    public var openF1APIToken: String {
-        didSet {
-            defaults.set(openF1APIToken, forKey: Keys.openF1APIToken)
-        }
-    }
-
-    public var openF1WebSocketURL: String {
-        didSet {
-            defaults.set(openF1WebSocketURL, forKey: Keys.openF1WebSocketURL)
-        }
     }
 
     public var preferredDelayOffset: TimeInterval {
@@ -392,8 +378,6 @@ public final class AppSettingsStore {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.telemetryUnits = TelemetryUnits(rawValue: defaults.string(forKey: Keys.telemetryUnits) ?? "") ?? .metric
-        self.openF1APIToken = defaults.string(forKey: Keys.openF1APIToken) ?? ""
-        self.openF1WebSocketURL = defaults.string(forKey: Keys.openF1WebSocketURL) ?? ""
         if defaults.object(forKey: Keys.preferredDelayOffset) != nil {
             self.preferredDelayOffset = SyncClockState.clampDelay(defaults.double(forKey: Keys.preferredDelayOffset))
         } else {
@@ -401,32 +385,6 @@ public final class AppSettingsStore {
         }
         let savedF1URL = defaults.string(forKey: Keys.f1TVBaseURL) ?? ""
         self.f1TVBaseURL = savedF1URL.isEmpty ? PitWallConstants.defaultF1TVURL.absoluteString : savedF1URL
-    }
-
-    /// Trimmed API token, returning `nil` when empty.
-    public var sanitizedAPIToken: String? {
-        let trimmed = openF1APIToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    /// Convenience lookup for views that trigger live mode without holding an `AppSettingsStore` reference.
-    public static func storedAPIToken(defaults: UserDefaults = .standard) -> String? {
-        let trimmed = (defaults.string(forKey: Keys.openF1APIToken) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    /// Parsed custom WebSocket/MQTT URL when valid.
-    public var resolvedWebSocketURL: URL? {
-        let trimmed = openF1WebSocketURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else {
-            return nil
-        }
-        let allowedSchemes: Set<String> = ["ws", "wss", "http", "https", "mqtt", "mqtts"]
-        guard allowedSchemes.contains(scheme), url.host != nil else {
-            return nil
-        }
-        return url
     }
 
     /// Parsed F1 TV base URL falling back to `PitWallConstants.defaultF1TVURL`.
@@ -441,8 +399,6 @@ public final class AppSettingsStore {
 
     public func resetToDefaults() {
         telemetryUnits = .metric
-        openF1APIToken = ""
-        openF1WebSocketURL = ""
         preferredDelayOffset = SyncClockState.defaultLiveDelaySeconds
         f1TVBaseURL = PitWallConstants.defaultF1TVURL.absoluteString
     }

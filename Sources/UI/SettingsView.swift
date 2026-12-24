@@ -8,7 +8,6 @@ public struct SettingsView<Store: TelemetryStore>: View {
     private let onClose: (() -> Void)?
 
     @State private var selectedYear: Int = 2025
-    @State private var isConnectingLive = false
     @State private var isRefreshingSessions = false
     @State private var showResetConfirmation = false
 
@@ -23,11 +22,6 @@ public struct SettingsView<Store: TelemetryStore>: View {
         self.store = store
         self.settings = settings
         self.onClose = onClose
-    }
-
-    private var isWebSocketURLInvalid: Bool {
-        let trimmed = settings.openF1WebSocketURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && settings.resolvedWebSocketURL == nil
     }
 
     private var isF1TVURLInvalid: Bool {
@@ -51,7 +45,7 @@ public struct SettingsView<Store: TelemetryStore>: View {
                     LabeledContent("Distance", value: settings.telemetryUnits.distanceSymbol)
                 }
 
-                openF1Section
+                liveTimingSection
                 videoSection
                 syncDelaySection
                 dataActionsSection
@@ -86,26 +80,11 @@ public struct SettingsView<Store: TelemetryStore>: View {
 
     // MARK: - Sections
 
-    private var openF1Section: some View {
-        Section {
-            SecureField("OpenF1 API Token", text: $settings.openF1APIToken)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-
-            TextField("WebSocket / MQTT URL (Optional)", text: $settings.openF1WebSocketURL)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-
-            if isWebSocketURLInvalid {
-                Label("Enter a valid ws://, wss://, mqtt://, or https:// URL.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(PitWallPalette.drsAvailableAmber)
-            }
-        } header: {
-            Text("Live Telemetry (OpenF1)")
-        } footer: {
-            Text("Stored locally on device for authenticating live OpenF1 streams.")
+    private var liveTimingSection: some View {
+        Section("F1 Live Timing") {
+            Text("Sign in to F1 TV and select Live Timing in Race Hub. Use the broadcast delay below to align timing with the video.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -204,22 +183,6 @@ public struct SettingsView<Store: TelemetryStore>: View {
             }
 
             Button {
-                connectLiveFeed()
-            } label: {
-                HStack {
-                    Label("Connect Live Feed", systemImage: "dot.radiowaves.left.and.right")
-                    Spacer()
-                    if isConnectingLive {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-                .frame(minHeight: 34)
-            }
-            .disabled(isConnectingLive)
-            .hoverEffect(.highlight)
-
-            Button {
                 reloadHistoricalSessions()
             } label: {
                 HStack {
@@ -265,15 +228,6 @@ public struct SettingsView<Store: TelemetryStore>: View {
     }
 
     // MARK: - Actions
-
-    private func connectLiveFeed() {
-        isConnectingLive = true
-        store.setDelayOffset(settings.preferredDelayOffset)
-        Task {
-            await store.startLiveMode(apiToken: settings.sanitizedAPIToken)
-            isConnectingLive = false
-        }
-    }
 
     private func reloadHistoricalSessions() {
         isRefreshingSessions = true

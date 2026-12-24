@@ -42,8 +42,6 @@ public protocol TelemetryStore: AnyObject, Observable {
     func loadSession(_ session: SessionSummary) async
     /// Fetches available historical sessions for a season year (2024–2026).
     func refreshSessions(year: Int) async
-    /// Connects the live ingestion adapter using an optional OpenF1 API token.
-    func startLiveMode(apiToken: String?) async
     /// Advances replay clock and refreshes observable UI snapshots (driven by display/timer tick).
     func advanceClock(by deltaSeconds: TimeInterval)
 

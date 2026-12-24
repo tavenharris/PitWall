@@ -99,7 +99,7 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                 }
             }
 
-            Menu("Browse Season (OpenF1)") {
+            Menu("Browse Season") {
                 ForEach([2026, 2025, 2024], id: \.self) { year in
                     Button {
                         Task {
@@ -109,16 +109,6 @@ public struct SyncControlOrnamentView<Store: TelemetryStore>: View {
                         Label("Load \(year) Season", systemImage: "calendar")
                     }
                 }
-            }
-
-            Divider()
-
-            Button {
-                Task {
-                    await store.startLiveMode(apiToken: AppSettingsStore.storedAPIToken())
-                }
-            } label: {
-                Label("Connect Live Mode", systemImage: "dot.radiowaves.left.and.right")
             }
         } label: {
             HStack(spacing: 6) {

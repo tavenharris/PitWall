@@ -201,12 +201,13 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
         let isLive = store.syncClock.playbackMode.isLive
         let isDemo = store.selectedSession?.isDemo == true
 
-        let label: String = isLive ? "LIVE" : (isDemo ? "DEMO" : "REPLAY")
+        let inactive = isLive && store.errorMessage != nil
+        let label: String = isLive ? (inactive ? "CHECK FEED" : "LIVE") : (isDemo ? "DEMO" : "REPLAY")
         let tint: Color = isLive ? PitWallPalette.liveRed : (isDemo ? PitWallPalette.demoIndigo : PitWallPalette.replayBlue)
 
         return HStack(spacing: 4) {
             if isLive {
-                PitWallPulseDot(color: tint, diameter: 6, isActive: true)
+                PitWallPulseDot(color: tint, diameter: 6, isActive: !inactive)
             } else {
                 Image(systemName: isDemo ? "sparkles" : "play.circle.fill")
                     .font(.system(size: 10, weight: .bold))
@@ -391,7 +392,9 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 ContentUnavailableView(
                     "Waiting for Timing Data",
                     systemImage: "list.number",
-                    description: Text("Select a historical replay, demo session, or connect a live feed to view the classification tower.")
+                    description: Text(store.syncClock.playbackMode.isLive
+                        ? "Buffering F1 timing for your broadcast delay. Adjust it in Live Delay."
+                        : "Select a replay or connect to F1 Live Timing in Race Hub.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
