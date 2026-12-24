@@ -6,7 +6,7 @@ import PitWallShared
 
 @Suite("TelemetryRingBuffer")
 struct TelemetryRingBufferTests {
-    private let baseDate = OpenF1DateParser.parse("2025-07-27T13:00:00Z")!
+    private let baseDate = F1DateParser.parse("2025-07-27T13:00:00Z")!
 
     @Test("Emits exact delayed frame for -45.0s broadcast sync offset")
     func delayBufferAccuracy() {
@@ -172,7 +172,7 @@ func replayWindowRetention() {
     func time(_ n: Int) -> Date { Date(timeIntervalSinceReferenceDate: Double(n)) }
     func load(_ seconds: ClosedRange<Int>) {
         let samples = seconds.map {
-            OpenF1Location(driverNumber: 1, date: time($0), x: Double($0), y: 0, z: 0)
+            F1Location(driverNumber: 1, date: time($0), x: Double($0), y: 0, z: 0)
         }
         store.installWindow(time(seconds.lowerBound)...time(seconds.upperBound), locations: samples, cars: [])
     }

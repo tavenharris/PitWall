@@ -3,7 +3,7 @@ import simd
 
 /// Canonical coordinate normalizer shared by `DataEngine` (tests & alignment) and `SpatialTrack` (RealityKit).
 ///
-/// Transforms raw MultiViewer / OpenF1 coordinates `(x, y, z)` into a centered `1.0m x 1.0m`
+/// Transforms raw MultiViewer / F1 coordinates `(x, y, z)` into a centered `1.0m x 1.0m`
 /// volumetric footprint in RealityKit coordinates:
 /// - RealityKit `+X`: rotated east/horizontal track axis
 /// - RealityKit `+Y`: scaled elevation (`z` above minimum circuit elevation, >= 0)
@@ -121,7 +121,7 @@ public struct TrackCoordinateNormalizer: Codable, Hashable, Sendable {
         )
     }
 
-    /// Maps a raw MultiViewer / OpenF1 `(x, y, z)` point into RealityKit volumetric space `(x, y_up, -z_north)`.
+    /// Maps a raw MultiViewer / F1 `(x, y, z)` point into RealityKit volumetric space `(x, y_up, -z_north)`.
     public func normalize(_ rawPoint: SIMD3<Float>) -> SIMD3<Float> {
         let cosA = cos(rotationRadians)
         let sinA = sin(rotationRadians)
@@ -156,7 +156,7 @@ public struct TrackCoordinateNormalizer: Codable, Hashable, Sendable {
         rawPoints.map { normalize($0) }
     }
 
-    /// Utility to apply circuit elevation data from OpenF1 3D track points onto flat MultiViewer 2D track points.
+    /// Utility to apply circuit elevation data from F1 3D track points onto flat MultiViewer 2D track points.
     public static func applyElevation(
         to trackPoints: [SIMD3<Float>],
         from reference3DPoints: [SIMD3<Float>]

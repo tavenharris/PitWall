@@ -15,7 +15,7 @@ func replayPositionHistory() throws {
       {"date":"2026-11-22T05:15:43.630000+00:00","driver_number":63,"position":4}
     ]
     """.utf8)
-    let history = try OpenF1DateParser.makeDecoder().decode([OpenF1Position].self, from: data)
+    let history = try F1DateParser.makeDecoder().decode([F1Position].self, from: data)
     let drivers = [1, 3, 12, 63].map {
         DriverInfo(driverNumber: $0, acronym: "", fullName: "", teamColorHex: "FFFFFF")
     }
@@ -118,34 +118,28 @@ func pausedCalibration() throws {
 
 @Test("OUT follows replay time and a temporary stop is not a retirement")
 func replayRetirements() throws {
-    let decoder = OpenF1DateParser.makeDecoder()
-    let messages = try decoder.decode([OpenF1RaceControl].self, from: Data("""
+    let decoder = F1DateParser.makeDecoder()
+    let messages = try decoder.decode([F1RaceControl].self, from: Data("""
     [
       {"date":"2026-01-01T00:00:10Z","message":"CAR 1 (VER) RETIRED"},
       {"date":"2026-01-01T00:00:12Z","driver_number":2,"message":"CAR 2 STOPPED"}
     ]
     """.utf8))
-    let results = try decoder.decode([OpenF1Result].self, from: Data("""
-    [{"driver_number":3,"dnf":false,"dns":true},{"driver_number":4,"dnf":true,"dns":false}]
-    """.utf8))
-    let laps = try decoder.decode([OpenF1Lap].self, from: Data("""
-    [{"driver_number":4,"lap_number":2,"date_start":"2026-01-01T00:00:00Z","duration_sector_1":20}]
-    """.utf8))
-    let times = OpenF1Result.retirementTimes(results: results, laps: laps, messages: messages)
-    let drivers = (1...4).map {
+    let times = RaceControlHistory.retirementTimes(messages: messages)
+    let drivers = (1...2).map {
         DriverInfo(driverNumber: $0, acronym: "", fullName: "", teamColorHex: "FFFFFF")
     }
     func retired(_ offset: Double) -> Set<Int> {
         let snapshot = TimingSnapshotBuilder.build(
-            at: messages[0].date.addingTimeInterval(offset), drivers: drivers, laps: laps,
+            at: messages[0].date.addingTimeInterval(offset), drivers: drivers, laps: [],
             stints: [], pitStops: [], raceControl: messages, circuit: nil,
             ringBuffer: TelemetryRingBuffer(), retirementTimes: times
         )
         return Set(snapshot.positions.filter(\.isRetired).map(\.driverNumber))
     }
-    #expect(retired(0) == [1, 3])
-    #expect(retired(40) == [1, 3, 4])
-    #expect(retired(-1) == [3])
+    #expect(retired(0) == [1])
+    #expect(retired(40) == [1])
+    #expect(retired(-1).isEmpty)
 }
 
 @Test("Mini-sectors fill on each driver's clock and reset independently across seeks")
@@ -154,8 +148,8 @@ func replayMiniSectors() {
     let drivers = [1, 2].map {
         DriverInfo(driverNumber: $0, acronym: "", fullName: "", teamColorHex: "FFFFFF")
     }
-    func lap(_ number: Int, _ driver: Int, _ offset: Double) -> OpenF1Lap {
-        OpenF1Lap(driverNumber: driver, lapNumber: number, dateStart: start.addingTimeInterval(offset),
+    func lap(_ number: Int, _ driver: Int, _ offset: Double) -> F1Lap {
+        F1Lap(driverNumber: driver, lapNumber: number, dateStart: start.addingTimeInterval(offset),
                   lapDuration: 90, durationSector1: 20, durationSector2: 40, durationSector3: 30,
                   segmentsSector1: [2049, 2051], segmentsSector2: [2048, 2064], segmentsSector3: [2051, 2049])
     }
@@ -212,8 +206,8 @@ func raceCalibrationPersistence() throws {
 func missingFirstMiniSector() {
     let start = Date(timeIntervalSince1970: 1000)
     let driver = DriverInfo(driverNumber: 1, acronym: "NOR", fullName: "", teamColorHex: "FFFFFF")
-    func lap(_ number: Int, _ codes: [Int?]) -> OpenF1Lap {
-        OpenF1Lap(driverNumber: 1, lapNumber: number,
+    func lap(_ number: Int, _ codes: [Int?]) -> F1Lap {
+        F1Lap(driverNumber: 1, lapNumber: number,
                   dateStart: start.addingTimeInterval(Double(number - 1) * 90),
                   lapDuration: 90, durationSector1: 20, segmentsSector1: codes)
     }
@@ -236,8 +230,8 @@ func missingFirstMiniSector() {
 func firstMiniSectorDeltas() {
     let start = Date(timeIntervalSince1970: 1000)
     let drivers = [1, 81].map { DriverInfo(driverNumber: $0, acronym: "", fullName: "", teamColorHex: "FFFFFF") }
-    func lap(_ driver: Int, _ number: Int, _ code: Int?) -> OpenF1Lap {
-        OpenF1Lap(driverNumber: driver, lapNumber: number,
+    func lap(_ driver: Int, _ number: Int, _ code: Int?) -> F1Lap {
+        F1Lap(driverNumber: driver, lapNumber: number,
                   dateStart: start.addingTimeInterval(Double(number - 1) * 90),
                   lapDuration: 90, durationSector1: 20, segmentsSector1: [code, 2048])
     }

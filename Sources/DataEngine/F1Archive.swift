@@ -127,9 +127,9 @@ struct F1SampleIndex: Sendable {
     let positions: [F1Record]
     let cars: [F1Record]
 
-    func window(_ range: ClosedRange<Date>) async throws -> ([OpenF1Location], [OpenF1CarData]) {
-        var locations: [OpenF1Location] = []
-        var telemetry: [OpenF1CarData] = []
+    func window(_ range: ClosedRange<Date>) async throws -> ([F1Location], [F1CarData]) {
+        var locations: [F1Location] = []
+        var telemetry: [F1CarData] = []
         let start = range.lowerBound.timeIntervalSince(origin) - 8
         let end = range.upperBound.timeIntervalSince(origin) + 8
         for (topic, records) in [("Position.z", positions), ("CarData.z", cars)] {
@@ -160,11 +160,11 @@ final class F1ArchiveReplay {
     private var retired: [Int: Date] = [:]
     let samples: F1SampleIndex
     var drivers: [DriverInfo] { board.drivers }
-    private(set) var laps: [OpenF1Lap] = []
-    private(set) var stints: [OpenF1Stint] = []
-    private(set) var pits: [OpenF1Pit] = []
-    private(set) var positions: [OpenF1Position] = []
-    private(set) var control: [OpenF1RaceControl] = []
+    private(set) var laps: [F1Lap] = []
+    private(set) var stints: [F1Stint] = []
+    private(set) var pits: [F1Pit] = []
+    private(set) var positions: [F1Position] = []
+    private(set) var control: [F1RaceControl] = []
     private(set) var start: Date
     let end: Date
 
@@ -176,7 +176,7 @@ final class F1ArchiveReplay {
         for row in rows("SessionData") {
             let series = try row.object()["StatusSeries"]
             if let event = board.values(series).first(where: { $0["SessionStatus"] as? String == "Started" }),
-               let text = event["Utc"] as? String, let utc = OpenF1DateParser.parse(text) {
+               let text = event["Utc"] as? String, let utc = F1DateParser.parse(text) {
                 anchor = utc - row.offset
                 break
             }
@@ -184,7 +184,7 @@ final class F1ArchiveReplay {
         if anchor == nil {
             let anchors = try rows("Heartbeat").compactMap { row -> Date? in
                 guard let text = try row.object()["Utc"] as? String else { return nil }
-                return OpenF1DateParser.parse(text)?.addingTimeInterval(-row.offset)
+                return F1DateParser.parse(text)?.addingTimeInterval(-row.offset)
             }.sorted()
             if !anchors.isEmpty { anchor = anchors[anchors.count / 2] }
         }
@@ -199,7 +199,7 @@ final class F1ArchiveReplay {
         for row in rows("RaceControlMessages") {
             for item in board.values(try row.object()["Messages"]) {
                 guard let text = item["Message"] as? String else { continue }
-                let date = (item["Utc"] as? String).flatMap(OpenF1DateParser.parse) ?? origin + row.offset
+                let date = (item["Utc"] as? String).flatMap(F1DateParser.parse) ?? origin + row.offset
                 control.append(.init(date: date, lapNumber: item["Lap"] as? Int, category: item["Category"] as? String,
                                      flag: item["Flag"] as? String, scope: item["Scope"] as? String,
                                      sector: item["Sector"] as? Int, driverNumber: (item["RacingNumber"] as? String).flatMap(Int.init),

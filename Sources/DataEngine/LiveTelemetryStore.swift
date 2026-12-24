@@ -50,12 +50,12 @@ public final class LiveTelemetryStore: TelemetryStore {
     }
 
     @ObservationIgnored private var retirementTimes: [Int: Date] = [:]
-    @ObservationIgnored private var positionHistory: [OpenF1Position] = []
-    @ObservationIgnored private var laps: [OpenF1Lap] = []
-    @ObservationIgnored private var stints: [OpenF1Stint] = []
-    @ObservationIgnored private var pitStops: [OpenF1Pit] = []
+    @ObservationIgnored private var positionHistory: [F1Position] = []
+    @ObservationIgnored private var laps: [F1Lap] = []
+    @ObservationIgnored private var stints: [F1Stint] = []
+    @ObservationIgnored private var pitStops: [F1Pit] = []
     public private(set) var qualifyingPeriods: [QualifyingPeriod] = []
-    @ObservationIgnored private var raceControl: [OpenF1RaceControl] = []
+    @ObservationIgnored private var raceControl: [F1RaceControl] = []
     @ObservationIgnored private var cachedDemoSample: BundledDemoSample?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
     @ObservationIgnored private var windowFetchTask: Task<Void, Never>?
@@ -68,7 +68,7 @@ public final class LiveTelemetryStore: TelemetryStore {
     @ObservationIgnored private var driversByNumber: [Int: DriverInfo] = [:]
     @ObservationIgnored private var trackPositionInterpolator: TrackPositionInterpolator?
     @ObservationIgnored private var trackArcTable: TrackArcTable?
-    @ObservationIgnored private var fallbackLapsByDriver: [Int: [OpenF1Lap]] = [:]
+    @ObservationIgnored private var fallbackLapsByDriver: [Int: [F1Lap]] = [:]
     @ObservationIgnored private var fallbackMedianLapSeconds: TimeInterval = 90.0
 
     public init(
@@ -105,7 +105,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         stopLiveMode()
         errorMessage = nil
 
-        let decoder = OpenF1DateParser.makeDecoder()
+        let decoder = F1DateParser.makeDecoder()
         let sample = try decoder.decode(BundledDemoSample.self, from: data)
         applyDemoSample(sample)
     }
@@ -128,7 +128,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         pitStops = sample.pitStops
         qualifyingPeriods = []
         raceControl = sample.raceControl
-        retirementTimes = OpenF1Result.retirementTimes(results: [], laps: [], messages: raceControl)
+        retirementTimes = RaceControlHistory.retirementTimes(messages: raceControl)
         rebuildPositionFallbackIndex()
 
         ringBuffer.clear()
@@ -455,7 +455,7 @@ public final class LiveTelemetryStore: TelemetryStore {
                 }
             }
             guard let loadedCircuit else {
-                throw lastCircuitError ?? OpenF1Error.missingData("No circuit geometry for key \(session.circuitKey)")
+                throw lastCircuitError ?? CircuitDataError.missingData("No circuit geometry for key \(session.circuitKey)")
             }
 
             let result = try await archive.replay(session)
@@ -479,7 +479,7 @@ public final class LiveTelemetryStore: TelemetryStore {
                 messages: raceControl, scheduledStart: fullStart,
                 sprint: session.sessionName.localizedCaseInsensitiveContains("sprint"), laps: laps
             ) : []
-            retirementTimes = OpenF1Result.retirementTimes(results: [], laps: laps, messages: raceControl)
+            retirementTimes = RaceControlHistory.retirementTimes(messages: raceControl)
             rebuildPositionFallbackIndex()
             loadedWindow = nil
             installWindow(activeStart...activeEnd, locations: locations, cars: cars)
@@ -585,7 +585,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         return loadedWindow.contains(range.lowerBound) && loadedWindow.contains(range.upperBound)
     }
 
-    func installWindow(_ range: ClosedRange<Date>, locations: [OpenF1Location], cars: [OpenF1CarData]) {
+    func installWindow(_ range: ClosedRange<Date>, locations: [F1Location], cars: [F1CarData]) {
         // The ring drops oldest samples first. A backward refill into a full ring
         // would immediately evict itself. Start fresh on rewinds and disjoint jumps.
         var coverage = range
@@ -736,15 +736,15 @@ public final class LiveTelemetryStore: TelemetryStore {
 
     // MARK: - Actual Session End & Lap-Progress Position Fallback
 
-    /// Extends OpenF1's scheduled `date_end` (often fixed at 2 hours) to cover red-flag delays,
+    /// Extends the scheduled session end (often fixed at 2 hours) to cover red-flag delays,
     /// restarts, and late finishes using actual lap, position, pit, and flag timestamps.
     static func resolveActualSessionEnd(
         scheduledStart: Date,
         scheduledEnd: Date,
-        laps: [OpenF1Lap],
-        positions: [OpenF1Position],
-        pitStops: [OpenF1Pit],
-        raceControl: [OpenF1RaceControl]
+        laps: [F1Lap],
+        positions: [F1Position],
+        pitStops: [F1Pit],
+        raceControl: [F1RaceControl]
     ) -> Date {
         var actualEnd = max(scheduledEnd, scheduledStart.addingTimeInterval(120.0))
         for lap in laps {
@@ -773,7 +773,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         trackPositionInterpolator = circuit.map { TrackPositionInterpolator(points: $0.trackPoints) }
         trackArcTable = circuit.map { TrackArcTable(points: $0.trackPoints) }
 
-        var byDriver: [Int: [OpenF1Lap]] = [:]
+        var byDriver: [Int: [F1Lap]] = [:]
         var validDurs: [TimeInterval] = []
         for lap in laps {
             if lap.dateStart != nil {
@@ -822,7 +822,7 @@ public final class LiveTelemetryStore: TelemetryStore {
         // Binary search latest lap with dateStart <= timestamp.
         var low = 0
         var high = driverLaps.count - 1
-        var matched: OpenF1Lap?
+        var matched: F1Lap?
         while low <= high {
             let mid = (low + high) / 2
             if let start = driverLaps[mid].dateStart, start <= timestamp {

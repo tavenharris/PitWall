@@ -117,7 +117,7 @@ public final class PlaybackSyncCoordinator {
     private var bookmarkedURLsBySessionKey: [String: String] = [:]
     private var videoOffsetsBySessionKey: [String: TimeInterval] = [:]
     /// Active offset (seconds) added to `session.dateStart + videoElapsed` to align F1 TV's pre-race intro
-    /// with OpenF1 telemetry (negative when the F1 TV video includes a pre-race build-up).
+    /// with F1 telemetry (negative when the F1 TV video includes a pre-race build-up).
     public private(set) var activeVideoToTelemetryOffset: TimeInterval = 0
     @ObservationIgnored
     private var commandGeneration: Int = 0

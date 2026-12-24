@@ -2,7 +2,7 @@ import Foundation
 import PitWallShared
 import simd
 
-/// Pure computation engine transforming OpenF1 session history and live ring-buffer state
+/// Pure computation engine transforming F1 session history and live ring-buffer state
 /// into ready-to-render datasets for PitWall's strategy & telemetry graphs.
 public enum RaceGraphBuilder: Sendable {
     public static let defaultPitLossSeconds: TimeInterval = 22.0
@@ -10,7 +10,7 @@ public enum RaceGraphBuilder: Sendable {
 
     // MARK: - Pit Loss Estimation
 
-    /// Typical green-flag pit lane loss (seconds) by OpenF1/MultiViewer `circuitKey` when no pit stops
+    /// Typical green-flag pit lane loss (seconds) by F1/MultiViewer `circuitKey` when no pit stops
     /// have been recorded yet in the session.
     private static let circuitPitLossFallbacks: [Int: TimeInterval] = [
         2: 20.0,   // Silverstone
@@ -41,7 +41,7 @@ public enum RaceGraphBuilder: Sendable {
 
     /// Automatically estimates total pit-lane time loss from recorded pit stops,
     /// falling back to a per-circuit baseline and finally `22.0s`.
-    public static func estimatedPitLoss(from pitStops: [OpenF1Pit], circuitKey: Int? = nil) -> TimeInterval {
+    public static func estimatedPitLoss(from pitStops: [F1Pit], circuitKey: Int? = nil) -> TimeInterval {
         let valid = pitStops
             .compactMap(\.pitDuration)
             .filter { $0.isFinite && $0 >= 12.0 && $0 <= 45.0 }
@@ -63,7 +63,7 @@ public enum RaceGraphBuilder: Sendable {
         trafficWindowSeconds: TimeInterval = defaultTrafficWindowSeconds,
         snapshot: TimingSnapshot,
         drivers: [DriverInfo],
-        laps: [OpenF1Lap],
+        laps: [F1Lap],
         circuit: CircuitLayout?,
         ringBuffer: TelemetryRingBuffer
     ) -> CircleOfDoomData {
@@ -90,7 +90,7 @@ public enum RaceGraphBuilder: Sendable {
         trafficWindowSeconds: TimeInterval = defaultTrafficWindowSeconds,
         snapshot: TimingSnapshot,
         drivers: [DriverInfo],
-        laps: [OpenF1Lap],
+        laps: [F1Lap],
         circuit: CircuitLayout?,
         ringBuffer: TelemetryRingBuffer,
         cachedArcTable: TrackArcTable?,
@@ -117,7 +117,7 @@ public enum RaceGraphBuilder: Sendable {
             ?? drivers.first?.driverNumber
 
         // Index active lap per driver up to `timestamp`.
-        var activeLapByDriver: [Int: OpenF1Lap] = [:]
+        var activeLapByDriver: [Int: F1Lap] = [:]
         for lap in laps {
             if let start = lap.dateStart, start > timestamp { continue }
             if let existing = activeLapByDriver[lap.driverNumber], existing.lapNumber > lap.lapNumber {
@@ -243,12 +243,12 @@ public enum RaceGraphBuilder: Sendable {
         referenceDriverNumber: Int?,
         currentLap: Int,
         drivers: [DriverInfo],
-        laps: [OpenF1Lap],
-        stints: [OpenF1Stint],
-        pitStops: [OpenF1Pit],
-        raceControl: [OpenF1RaceControl]
+        laps: [F1Lap],
+        stints: [F1Stint],
+        pitStops: [F1Pit],
+        raceControl: [F1RaceControl]
     ) -> RaceTraceData {
-        let validLaps = laps.compactMap { lap -> (OpenF1Lap, TimeInterval)? in
+        let validLaps = laps.compactMap { lap -> (F1Lap, TimeInterval)? in
             guard let dur = effectiveLapDuration(lap) else { return nil }
             return (lap, dur)
         }
@@ -263,7 +263,7 @@ public enum RaceGraphBuilder: Sendable {
 
         var minLap = Int.max
         var maxLap = 0
-        var byDriver: [Int: [(OpenF1Lap, TimeInterval)]] = [:]
+        var byDriver: [Int: [(F1Lap, TimeInterval)]] = [:]
         for item in validLaps {
             let l = item.0.lapNumber
             minLap = min(minLap, l)
@@ -356,8 +356,8 @@ public enum RaceGraphBuilder: Sendable {
     public static func buildPositionTrace(
         currentLap: Int,
         drivers: [DriverInfo],
-        laps: [OpenF1Lap],
-        positionHistory: [OpenF1Position]
+        laps: [F1Lap],
+        positionHistory: [F1Position]
     ) -> PositionTraceData {
         guard !laps.isEmpty else { return .empty }
 
@@ -436,9 +436,9 @@ public enum RaceGraphBuilder: Sendable {
     public static func buildTyreStrategy(
         currentLap: Int,
         totalLaps: Int,
-        laps: [OpenF1Lap],
-        stints: [OpenF1Stint],
-        pitStops: [OpenF1Pit]
+        laps: [F1Lap],
+        stints: [F1Stint],
+        pitStops: [F1Pit]
     ) -> TyreStrategyData {
         let pitLapMap = indexPitLaps(pitStops: pitStops, laps: laps)
         let stintsByDriverRaw = indexStints(stints)
@@ -464,7 +464,7 @@ public enum RaceGraphBuilder: Sendable {
                     StintBarEntry(
                         driverNumber: driverNum,
                         stintNumber: s.stintNumber,
-                        compound: TireCompound.from(openF1Compound: s.compound),
+                        compound: TireCompound.from(compound: s.compound),
                         lapStart: start,
                         lapEnd: min(end, resolvedTotal),
                         tyreAgeAtStart: s.tyreAgeAtStart ?? 0
@@ -550,7 +550,7 @@ public enum RaceGraphBuilder: Sendable {
 
     // MARK: - Helpers
 
-    private static func effectiveLapDuration(_ lap: OpenF1Lap) -> TimeInterval? {
+    private static func effectiveLapDuration(_ lap: F1Lap) -> TimeInterval? {
         if let d = lap.lapDuration, d.isFinite, d > 10.0, d < 600.0 {
             return d
         }
@@ -564,8 +564,8 @@ public enum RaceGraphBuilder: Sendable {
         return nil
     }
 
-    private static func indexStints(_ stints: [OpenF1Stint]) -> [Int: [OpenF1Stint]] {
-        var map: [Int: [OpenF1Stint]] = [:]
+    private static func indexStints(_ stints: [F1Stint]) -> [Int: [F1Stint]] {
+        var map: [Int: [F1Stint]] = [:]
         for stint in stints {
             map[stint.driverNumber, default: []].append(stint)
         }
@@ -575,7 +575,7 @@ public enum RaceGraphBuilder: Sendable {
         return map
     }
 
-    private static func indexPitLaps(pitStops: [OpenF1Pit], laps: [OpenF1Lap]) -> [Int: Set<Int>] {
+    private static func indexPitLaps(pitStops: [F1Pit], laps: [F1Lap]) -> [Int: Set<Int>] {
         var map: [Int: Set<Int>] = [:]
         for pit in pitStops {
             if let lap = pit.lapNumber {
@@ -591,7 +591,7 @@ public enum RaceGraphBuilder: Sendable {
     private static func compoundFor(
         driverNumber: Int,
         lap: Int,
-        stintsByDriver: [Int: [OpenF1Stint]]
+        stintsByDriver: [Int: [F1Stint]]
     ) -> TireCompound {
         guard let list = stintsByDriver[driverNumber], !list.isEmpty else { return .unknown }
         if let exact = list.last(where: { s in
@@ -601,14 +601,14 @@ public enum RaceGraphBuilder: Sendable {
             }
             return lap >= start
         }) {
-            return TireCompound.from(openF1Compound: exact.compound)
+            return TireCompound.from(compound: exact.compound)
         }
         let fallback = list.last(where: { ($0.lapStart ?? 1) <= lap }) ?? list.first
-        return TireCompound.from(openF1Compound: fallback?.compound)
+        return TireCompound.from(compound: fallback?.compound)
     }
 
     private static func buildNeutralizationBands(
-        from messages: [OpenF1RaceControl],
+        from messages: [F1RaceControl],
         maxLap: Int
     ) -> [NeutralizationBand] {
         guard maxLap > 0 else { return [] }
@@ -625,7 +625,7 @@ public enum RaceGraphBuilder: Sendable {
             let rawFlag = (msg.flag ?? "").uppercased()
             let upperCat = (msg.category ?? "").uppercased()
             let upperText = (msg.message ?? "").uppercased()
-            let parsed = TrackFlagStatus.from(openF1Flag: msg.flag, category: msg.category, message: msg.message)
+            let parsed = TrackFlagStatus.from(flag: msg.flag, category: msg.category, message: msg.message)
 
             let isStart = parsed == .safetyCar || parsed == .virtualSafetyCar || parsed == .red
             let isClear = rawFlag.contains("CLEAR")

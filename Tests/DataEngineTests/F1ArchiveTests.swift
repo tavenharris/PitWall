@@ -5,7 +5,7 @@ import PitWallShared
 
 @Suite("F1 historical timing")
 struct F1ArchiveTests {
-    private let start = OpenF1DateParser.parse("2026-11-21T04:00:00Z")!
+    private let start = F1DateParser.parse("2026-11-21T04:00:00Z")!
 
     @Test func calendarUsesLocalDatesAndOmitsUnfinishedSessions() throws {
         let data = Data("""
@@ -35,9 +35,9 @@ struct F1ArchiveTests {
             "SessionStatus": stream(#"00:12:29.508{"Status":"Started"}"#),
             "DriverList": stream(#"00:00:01.000{"3":{"Tla":"VER"},"1":{"Tla":"NOR"}}"#),
             "TimingData": stream(
-                #"00:12:29.508{"Lines":{"3":{"Position":"1"},"1":{"Position":"2","GapToLeader":"+0.130"}}}"#,
+                #"00:12:29.508{"Lines":{"3":{"Position":"1"},"1":{"Position":"2","GapToLeader":"+0.130","IntervalToPositionAhead":{"Value":"+0.130"}}}}"#,
                 #"00:13:59.508{"Lines":{"3":{"NumberOfLaps":1,"LastLapTime":{"Value":"1:30.000"}}}}"#,
-                #"00:14:01.508{"Lines":{"1":{"GapToLeader":"+1.234"}}}"#,
+                #"00:14:01.508{"Lines":{"1":{"Retired":true,"GapToLeader":"+1.234","IntervalToPositionAhead":{"Value":"+1.234"}}}}"#,
                 #"00:15:59.508{"Lines":{"3":{"Position":"2"},"1":{"Position":"1"}}}"#),
             "Position.z": stream(#"00:12:29.508"placeholder""#),
             "CarData.z": stream(#"00:12:29.508"placeholder""#)
@@ -49,6 +49,10 @@ struct F1ArchiveTests {
         }
         #expect(board(10).positions.last?.gapToLeader == "+0.130")
         #expect(board(100).positions.last?.gapToLeader == "+1.234")
+        #expect(board(100).positions.last?.intervalText == "+1.234")
+        #expect(board(100).positions.last?.isRetired == true)
+        #expect(board(10).positions.last?.intervalText == "+0.130")
+        #expect(board(10).positions.last?.isRetired == false)
         #expect(board(230).positions.first?.driverNumber == 1)
         #expect(board(10).positions.first?.driverNumber == 3)
         #expect(board(10).positions.last?.gapToLeader == "+0.130")

@@ -57,7 +57,7 @@ final class F1LiveTiming {
         let offset = (zone.hasPrefix("-") ? "-" : "+") + zone.trimmingCharacters(in: CharacterSet(charactersIn: "+-")).prefix(5)
         func date(_ key: String) -> Date? {
             guard let text = info[key] as? String else { return nil }
-            return OpenF1DateParser.parse(text.hasSuffix("Z") ? text : text + offset)
+            return F1DateParser.parse(text.hasSuffix("Z") ? text : text + offset)
         }
         guard let key = int(info["Key"]), let circuitKey = int(circuit["Key"]),
               let start = date("StartDate"), let end = date("EndDate"),
@@ -93,7 +93,7 @@ final class F1LiveTiming {
                   let args = envelope["arguments"] as? [Any], args.count >= 2,
                   let topic = args.first as? String else { return }
             try update(topic, args[1])
-            receivedAt = (args.count > 2 ? args[2] as? String : nil).flatMap(OpenF1DateParser.parse) ?? now
+            receivedAt = (args.count > 2 ? args[2] as? String : nil).flatMap(F1DateParser.parse) ?? now
         case 7: throw F1TimingConnection.Failure.disconnected
         default: break
         }
@@ -133,9 +133,9 @@ final class F1LiveTiming {
         if !samples.cars.isEmpty { buffer.appendCarData(samples.cars) }
     }
 
-    static func decodeSamples(_ topic: String, _ value: Any) throws -> (locations: [OpenF1Location], cars: [OpenF1CarData]) {
-        var locations: [OpenF1Location] = []
-        var cars: [OpenF1CarData] = []
+    static func decodeSamples(_ topic: String, _ value: Any) throws -> (locations: [F1Location], cars: [F1CarData]) {
+        var locations: [F1Location] = []
+        var cars: [F1CarData] = []
         guard let text = value as? String, !text.isEmpty else { return ([], []) }
         guard let bytes = Data(base64Encoded: text), !bytes.isEmpty else { throw F1TimingConnection.Failure.invalid }
         var capacity = max(4096, bytes.count * 6)
@@ -157,18 +157,18 @@ final class F1LiveTiming {
         func int(_ value: Any?) -> Int? { value as? Int }
         for entry in root[positions ? "Position" : "Entries"] as? [Object] ?? [] {
             guard let utc = entry[positions ? "Timestamp" : "Utc"] as? String,
-                  let date = OpenF1DateParser.parse(utc) else { continue }
+                  let date = F1DateParser.parse(utc) else { continue }
             for (key, sample) in Self.object(entry[positions ? "Entries" : "Cars"]) {
                 guard let number = Int(key) else { continue }
                 let row = Self.object(sample)
                 if positions {
                     guard let x = int(row["X"]), let y = int(row["Y"]) else { continue }
-                    locations.append(OpenF1Location(driverNumber: number, date: date,
+                    locations.append(F1Location(driverNumber: number, date: date,
                                                       x: Double(x), y: Double(y), z: Double(int(row["Z"]) ?? 0)))
                 } else {
                     let c = Self.object(row["Channels"])
                     guard let speed = int(c["2"]) else { continue }
-                    cars.append(OpenF1CarData(driverNumber: number, date: date, speed: speed,
+                    cars.append(F1CarData(driverNumber: number, date: date, speed: speed,
                                               rpm: int(c["0"]) ?? 0, nGear: int(c["3"]) ?? 0,
                                               throttle: min(100, int(c["4"]) ?? 0),
                                               brake: min(100, int(c["5"]) ?? 0), drs: int(c["45"]) ?? 0))
@@ -223,17 +223,17 @@ final class F1LiveTiming {
             }
             let stints = values(Self.object(tyres[String(number)])["Stints"])
             if let stint = stints.last {
-                tires[number] = TireInfo(compound: .from(openF1Compound: stint["Compound"] as? String),
+                tires[number] = TireInfo(compound: .from(compound: stint["Compound"] as? String),
                                          ageLaps: int(stint["TotalLaps"]) ?? 0, stintNumber: stints.count)
             }
         }
         let messages = values(Self.object(state["RaceControlMessages"])["Messages"]).suffix(20).reversed().compactMap { row -> RaceControlMessage? in
             guard let text = row["Message"] as? String, let utc = row["Utc"] as? String,
-                  let date = OpenF1DateParser.parse(utc) else { return nil }
+                  let date = F1DateParser.parse(utc) else { return nil }
             let category = row["Category"] as? String ?? "Other"
             let flag = row["Flag"] as? String
             return RaceControlMessage(id: utc + text, date: date, lapNumber: int(row["Lap"]), category: category,
-                                      flag: flag.map { .from(openF1Flag: $0, category: category, message: text) },
+                                      flag: flag.map { .from(flag: $0, category: category, message: text) },
                                       scope: row["Scope"] as? String, sector: int(row["Sector"]),
                                       driverNumber: int(row["RacingNumber"]), message: text)
         }

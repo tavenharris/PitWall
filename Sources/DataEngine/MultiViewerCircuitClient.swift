@@ -100,7 +100,7 @@ public struct MultiViewerCircuitIndexEntry: Codable, Hashable, Sendable, Identif
         do {
             jsonObject = try JSONSerialization.jsonObject(with: data)
         } catch {
-            throw OpenF1Error.decodingFailed("Invalid MultiViewer circuit index JSON: \(error.localizedDescription)")
+            throw CircuitDataError.decodingFailed("Invalid MultiViewer circuit index JSON: \(error.localizedDescription)")
         }
 
         var entries: [MultiViewerCircuitIndexEntry] = []
@@ -150,7 +150,7 @@ public struct MultiViewerCircuitIndexEntry: Codable, Hashable, Sendable, Identif
                 )
             }
         } else {
-            throw OpenF1Error.decodingFailed("Expected JSON dictionary or array for MultiViewer circuit index.")
+            throw CircuitDataError.decodingFailed("Expected JSON dictionary or array for MultiViewer circuit index.")
         }
 
         return entries.sorted { $0.circuitKey < $1.circuitKey }
@@ -196,7 +196,7 @@ public actor MultiViewerCircuitClient {
 
         let (data, response) = try await performRequest(request)
         guard (200..<300).contains(response.statusCode) else {
-            throw OpenF1Error.httpStatus(response.statusCode, body: String(data: data, encoding: .utf8))
+            throw CircuitDataError.httpStatus(response.statusCode, body: String(data: data, encoding: .utf8))
         }
         return try MultiViewerCircuitIndexEntry.decodeIndex(from: data)
     }
@@ -226,7 +226,7 @@ public actor MultiViewerCircuitClient {
 
         let (data, response) = try await performRequest(request)
         guard (200..<300).contains(response.statusCode) else {
-            throw OpenF1Error.httpStatus(response.statusCode, body: String(data: data, encoding: .utf8))
+            throw CircuitDataError.httpStatus(response.statusCode, body: String(data: data, encoding: .utf8))
         }
 
         let layout = try Self.decodeCircuit(
@@ -259,11 +259,11 @@ public actor MultiViewerCircuitClient {
         do {
             rootObject = try JSONSerialization.jsonObject(with: data)
         } catch {
-            throw OpenF1Error.decodingFailed("Invalid MultiViewer circuit JSON: \(error.localizedDescription)")
+            throw CircuitDataError.decodingFailed("Invalid MultiViewer circuit JSON: \(error.localizedDescription)")
         }
 
         guard let root = rootObject as? [String: Any] else {
-            throw OpenF1Error.decodingFailed("Expected top-level JSON object for MultiViewer circuit.")
+            throw CircuitDataError.decodingFailed("Expected top-level JSON object for MultiViewer circuit.")
         }
 
         let xs = parseDoubleArray(root["x"] ?? root["X"])
@@ -272,7 +272,7 @@ public actor MultiViewerCircuitClient {
 
         let pointCount = min(xs.count, ys.count)
         guard pointCount > 0 else {
-            throw OpenF1Error.missingData("MultiViewer circuit payload contains no track x/y coordinates.")
+            throw CircuitDataError.missingData("MultiViewer circuit payload contains no track x/y coordinates.")
         }
 
         var trackPoints: [SIMD3<Float>] = []
@@ -341,17 +341,17 @@ public actor MultiViewerCircuitClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch is CancellationError {
-            throw OpenF1Error.cancelled
+            throw CircuitDataError.cancelled
         } catch {
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-                throw OpenF1Error.cancelled
+                throw CircuitDataError.cancelled
             }
-            throw OpenF1Error.transportError(error.localizedDescription)
+            throw CircuitDataError.transportError(error.localizedDescription)
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            throw OpenF1Error.invalidResponse
+            throw CircuitDataError.invalidResponse
         }
         return (data, httpResponse)
     }

@@ -5,7 +5,7 @@ import PitWallShared
 
 @Suite("Direct F1 timing")
 @MainActor struct F1LiveTimingTests {
-    let now = OpenF1DateParser.parse("2026-11-21T04:01:00Z")!
+    let now = F1DateParser.parse("2026-11-21T04:01:00Z")!
     let initial = """
     {"type":3,"invocationId":"1","result":{
       "SessionInfo":{"Key":11416,"Name":"Qualifying","Type":"Qualifying","StartDate":"2026-11-20T20:00:00",

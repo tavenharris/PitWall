@@ -1,6 +1,8 @@
 import Foundation
+import PitWallShared
+import simd
 
-public struct OpenF1Position: Decodable, Sendable {
+public struct F1Position: Decodable, Sendable {
     public let date: Date
     public let driverNumber: Int
     public let position: Int
@@ -10,205 +12,7 @@ public struct OpenF1Position: Decodable, Sendable {
         case driverNumber = "driver_number"
     }
 }
-import PitWallShared
-import simd
-
-// MARK: - OpenF1 v1 REST / Stream DTOs
-
-public struct OpenF1Session: Codable, Hashable, Sendable, Identifiable {
-    public var id: Int { sessionKey }
-    public let sessionKey: Int
-    public let meetingKey: Int
-    public let sessionName: String
-    public let sessionType: String
-    public let circuitKey: Int
-    public let circuitShortName: String
-    public let countryName: String
-    public let countryCode: String?
-    public let location: String
-    public let year: Int
-    public let dateStart: Date
-    public let dateEnd: Date
-    public let gmtOffset: String?
-    public let isCancelled: Bool
-
-    func eligibleForReplay(at now: Date) -> Bool {
-        !isCancelled && dateStart < dateEnd && dateEnd <= now
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case sessionKey = "session_key"
-        case meetingKey = "meeting_key"
-        case sessionName = "session_name"
-        case sessionType = "session_type"
-        case circuitKey = "circuit_key"
-        case circuitShortName = "circuit_short_name"
-        case countryName = "country_name"
-        case countryCode = "country_code"
-        case location
-        case year
-        case dateStart = "date_start"
-        case dateEnd = "date_end"
-        case gmtOffset = "gmt_offset"
-        case isCancelled = "is_cancelled"
-    }
-
-    public init(
-        sessionKey: Int,
-        meetingKey: Int,
-        sessionName: String,
-        sessionType: String = "Race",
-        circuitKey: Int,
-        circuitShortName: String = "",
-        countryName: String = "",
-        countryCode: String? = nil,
-        location: String = "",
-        year: Int,
-        dateStart: Date,
-        dateEnd: Date,
-        gmtOffset: String? = nil,
-        isCancelled: Bool = false
-    ) {
-        self.sessionKey = sessionKey
-        self.meetingKey = meetingKey
-        self.sessionName = sessionName
-        self.sessionType = sessionType
-        self.circuitKey = circuitKey
-        self.circuitShortName = circuitShortName
-        self.countryName = countryName
-        self.countryCode = countryCode
-        self.location = location
-        self.year = year
-        self.dateStart = dateStart
-        self.dateEnd = dateEnd
-        self.gmtOffset = gmtOffset
-        self.isCancelled = isCancelled
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.sessionKey = try c.decode(Int.self, forKey: .sessionKey)
-        self.meetingKey = try c.decodeIfPresent(Int.self, forKey: .meetingKey) ?? 0
-        self.sessionName = try c.decodeIfPresent(String.self, forKey: .sessionName) ?? "Session"
-        self.sessionType = try c.decodeIfPresent(String.self, forKey: .sessionType) ?? "Race"
-        self.circuitKey = try c.decodeIfPresent(Int.self, forKey: .circuitKey) ?? 0
-        self.circuitShortName = try c.decodeIfPresent(String.self, forKey: .circuitShortName) ?? ""
-        self.countryName = try c.decodeIfPresent(String.self, forKey: .countryName) ?? ""
-        self.countryCode = try c.decodeIfPresent(String.self, forKey: .countryCode)
-        self.location = try c.decodeIfPresent(String.self, forKey: .location) ?? ""
-        self.dateStart = try c.decode(Date.self, forKey: .dateStart)
-        self.dateEnd = try c.decodeIfPresent(Date.self, forKey: .dateEnd) ?? self.dateStart.addingTimeInterval(7200)
-        if let explicitYear = try c.decodeIfPresent(Int.self, forKey: .year) {
-            self.year = explicitYear
-        } else {
-            self.year = Calendar(identifier: .gregorian).component(.year, from: self.dateStart)
-        }
-        self.gmtOffset = try c.decodeIfPresent(String.self, forKey: .gmtOffset)
-        self.isCancelled = try c.decodeIfPresent(Bool.self, forKey: .isCancelled) ?? false
-    }
-
-    public func toSessionSummary(isDemo: Bool = false) -> SessionSummary {
-        SessionSummary(
-            sessionKey: sessionKey,
-            meetingKey: meetingKey,
-            sessionName: sessionName,
-            sessionType: sessionType,
-            circuitKey: circuitKey,
-            circuitShortName: circuitShortName.isEmpty ? location : circuitShortName,
-            countryName: countryName,
-            location: location,
-            year: year,
-            dateStart: dateStart,
-            dateEnd: dateEnd,
-            isDemo: isDemo
-        )
-    }
-}
-
-public struct OpenF1Driver: Codable, Hashable, Sendable, Identifiable {
-    public var id: Int { driverNumber }
-    public let sessionKey: Int?
-    public let meetingKey: Int?
-    public let driverNumber: Int
-    public let broadcastName: String?
-    public let fullName: String?
-    public let nameAcronym: String?
-    public let teamName: String?
-    public let teamColour: String?
-    public let countryCode: String?
-    public let headshotUrl: URL?
-
-    enum CodingKeys: String, CodingKey {
-        case sessionKey = "session_key"
-        case meetingKey = "meeting_key"
-        case driverNumber = "driver_number"
-        case broadcastName = "broadcast_name"
-        case fullName = "full_name"
-        case nameAcronym = "name_acronym"
-        case teamName = "team_name"
-        case teamColour = "team_colour"
-        case countryCode = "country_code"
-        case headshotUrl = "headshot_url"
-    }
-
-    public init(
-        sessionKey: Int? = nil,
-        meetingKey: Int? = nil,
-        driverNumber: Int,
-        broadcastName: String? = nil,
-        fullName: String? = nil,
-        nameAcronym: String? = nil,
-        teamName: String? = nil,
-        teamColour: String? = nil,
-        countryCode: String? = nil,
-        headshotUrl: URL? = nil
-    ) {
-        self.sessionKey = sessionKey
-        self.meetingKey = meetingKey
-        self.driverNumber = driverNumber
-        self.broadcastName = broadcastName
-        self.fullName = fullName
-        self.nameAcronym = nameAcronym
-        self.teamName = teamName
-        self.teamColour = teamColour
-        self.countryCode = countryCode
-        self.headshotUrl = headshotUrl
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.sessionKey = try c.decodeIfPresent(Int.self, forKey: .sessionKey)
-        self.meetingKey = try c.decodeIfPresent(Int.self, forKey: .meetingKey)
-        self.driverNumber = try c.decode(Int.self, forKey: .driverNumber)
-        self.broadcastName = try c.decodeIfPresent(String.self, forKey: .broadcastName)
-        self.fullName = try c.decodeIfPresent(String.self, forKey: .fullName)
-        self.nameAcronym = try c.decodeIfPresent(String.self, forKey: .nameAcronym)
-        self.teamName = try c.decodeIfPresent(String.self, forKey: .teamName)
-        self.teamColour = try c.decodeIfPresent(String.self, forKey: .teamColour)
-        self.countryCode = try c.decodeIfPresent(String.self, forKey: .countryCode)
-        if let rawURL = try c.decodeIfPresent(String.self, forKey: .headshotUrl),
-           !rawURL.isEmpty {
-            self.headshotUrl = URL(string: rawURL)
-        } else {
-            self.headshotUrl = nil
-        }
-    }
-
-    public func toDriverInfo() -> DriverInfo {
-        let acronym = nameAcronym ?? "#\(driverNumber)"
-        let displayName = fullName ?? broadcastName ?? acronym
-        return DriverInfo(
-            driverNumber: driverNumber,
-            acronym: acronym,
-            fullName: displayName,
-            teamName: teamName ?? "",
-            teamColorHex: teamColour ?? "D8D8E0",
-            headshotURL: headshotUrl
-        )
-    }
-}
-
-public struct OpenF1Location: Codable, Hashable, Sendable {
+public struct F1Location: Codable, Hashable, Sendable {
     public let sessionKey: Int?
     public let meetingKey: Int?
     public let driverNumber: Int
@@ -261,7 +65,7 @@ public struct OpenF1Location: Codable, Hashable, Sendable {
     }
 }
 
-public struct OpenF1CarData: Codable, Hashable, Sendable {
+public struct F1CarData: Codable, Hashable, Sendable {
     public let sessionKey: Int?
     public let meetingKey: Int?
     public let driverNumber: Int
@@ -325,7 +129,7 @@ public struct OpenF1CarData: Codable, Hashable, Sendable {
     }
 }
 
-public struct OpenF1Lap: Codable, Hashable, Sendable {
+public struct F1Lap: Codable, Hashable, Sendable {
     public let sessionKey: Int?
     public let meetingKey: Int?
     public let driverNumber: Int
@@ -398,7 +202,7 @@ public struct OpenF1Lap: Codable, Hashable, Sendable {
         self.isPitOutLap = isPitOutLap
     }
 
-    /// Decoded mini-sector status arrays `[S1, S2, S3]` using OpenF1 codes (2048/2049/2051/2064).
+    /// Decoded mini-sector status arrays `[S1, S2, S3]` using F1 codes (2048/2049/2051/2064).
     public var decodedMiniSectors: [[MiniSectorStatus]] {
         [
             (segmentsSector1 ?? []).map { MiniSectorStatus.from(segmentCode: $0) },
@@ -408,7 +212,7 @@ public struct OpenF1Lap: Codable, Hashable, Sendable {
     }
 }
 
-public struct OpenF1Stint: Codable, Hashable, Sendable {
+public struct F1Stint: Codable, Hashable, Sendable {
     public let sessionKey: Int?
     public let meetingKey: Int?
     public let driverNumber: Int
@@ -450,7 +254,7 @@ public struct OpenF1Stint: Codable, Hashable, Sendable {
     }
 }
 
-public struct OpenF1Pit: Codable, Hashable, Sendable {
+public struct F1Pit: Codable, Hashable, Sendable {
     public let sessionKey: Int?
     public let meetingKey: Int?
     public let driverNumber: Int
@@ -488,7 +292,7 @@ public struct OpenF1Pit: Codable, Hashable, Sendable {
     }
 }
 
-public struct OpenF1RaceControl: Codable, Hashable, Sendable {
+public struct F1RaceControl: Codable, Hashable, Sendable {
     public let sessionKey: Int?
     public let meetingKey: Int?
     public let date: Date
@@ -547,7 +351,7 @@ public struct OpenF1RaceControl: Codable, Hashable, Sendable {
         let upperCat = cat.uppercased()
         let parsedFlag: TrackFlagStatus?
         if flag != nil || upperCat.contains("SAFETYCAR") {
-            parsedFlag = TrackFlagStatus.from(openF1Flag: flag, category: category, message: message)
+            parsedFlag = TrackFlagStatus.from(flag: flag, category: category, message: message)
         } else {
             parsedFlag = nil
         }
@@ -572,23 +376,23 @@ public struct BundledDemoSample: Codable, Sendable {
     public let session: SessionSummary
     public let circuit: CircuitLayout
     public let drivers: [DriverInfo]
-    public let locationSamples: [OpenF1Location]
-    public let carDataSamples: [OpenF1CarData]
-    public let laps: [OpenF1Lap]
-    public let stints: [OpenF1Stint]
-    public let pitStops: [OpenF1Pit]
-    public let raceControl: [OpenF1RaceControl]
+    public let locationSamples: [F1Location]
+    public let carDataSamples: [F1CarData]
+    public let laps: [F1Lap]
+    public let stints: [F1Stint]
+    public let pitStops: [F1Pit]
+    public let raceControl: [F1RaceControl]
 
     public init(
         session: SessionSummary,
         circuit: CircuitLayout,
         drivers: [DriverInfo],
-        locationSamples: [OpenF1Location],
-        carDataSamples: [OpenF1CarData],
-        laps: [OpenF1Lap],
-        stints: [OpenF1Stint],
-        pitStops: [OpenF1Pit],
-        raceControl: [OpenF1RaceControl]
+        locationSamples: [F1Location],
+        carDataSamples: [F1CarData],
+        laps: [F1Lap],
+        stints: [F1Stint],
+        pitStops: [F1Pit],
+        raceControl: [F1RaceControl]
     ) {
         self.session = session
         self.circuit = circuit

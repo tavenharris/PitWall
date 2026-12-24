@@ -35,9 +35,9 @@ struct RaceGraphBuilderTests {
         ring.appendLocation(driverNumber: 16, timestamp: base, position: pLec)
 
         let laps = [
-            OpenF1Lap(driverNumber: 1, lapNumber: 5, dateStart: base.addingTimeInterval(-50), lapDuration: 100),
-            OpenF1Lap(driverNumber: 4, lapNumber: 5, dateStart: base.addingTimeInterval(-31), lapDuration: 100),
-            OpenF1Lap(driverNumber: 16, lapNumber: 5, dateStart: base.addingTimeInterval(-70), lapDuration: 100)
+            F1Lap(driverNumber: 1, lapNumber: 5, dateStart: base.addingTimeInterval(-50), lapDuration: 100),
+            F1Lap(driverNumber: 4, lapNumber: 5, dateStart: base.addingTimeInterval(-31), lapDuration: 100),
+            F1Lap(driverNumber: 16, lapNumber: 5, dateStart: base.addingTimeInterval(-70), lapDuration: 100)
         ]
         let snapshot = TimingSnapshot(
             timestamp: base,
@@ -70,16 +70,16 @@ struct RaceGraphBuilderTests {
     @Test func raceTraceVsDriverZeroesReferenceAndMarksPitAndSC() {
         let base = Date(timeIntervalSince1970: 1_750_000_000)
         let laps = [
-            OpenF1Lap(driverNumber: 1, lapNumber: 1, dateStart: base, lapDuration: 90),
-            OpenF1Lap(driverNumber: 1, lapNumber: 2, dateStart: base.addingTimeInterval(90), lapDuration: 90),
-            OpenF1Lap(driverNumber: 1, lapNumber: 3, dateStart: base.addingTimeInterval(180), lapDuration: 90),
-            OpenF1Lap(driverNumber: 4, lapNumber: 1, dateStart: base, lapDuration: 91),
-            OpenF1Lap(driverNumber: 4, lapNumber: 2, dateStart: base.addingTimeInterval(91), lapDuration: 112, isPitOutLap: true),
-            OpenF1Lap(driverNumber: 4, lapNumber: 3, dateStart: base.addingTimeInterval(203), lapDuration: 89)
+            F1Lap(driverNumber: 1, lapNumber: 1, dateStart: base, lapDuration: 90),
+            F1Lap(driverNumber: 1, lapNumber: 2, dateStart: base.addingTimeInterval(90), lapDuration: 90),
+            F1Lap(driverNumber: 1, lapNumber: 3, dateStart: base.addingTimeInterval(180), lapDuration: 90),
+            F1Lap(driverNumber: 4, lapNumber: 1, dateStart: base, lapDuration: 91),
+            F1Lap(driverNumber: 4, lapNumber: 2, dateStart: base.addingTimeInterval(91), lapDuration: 112, isPitOutLap: true),
+            F1Lap(driverNumber: 4, lapNumber: 3, dateStart: base.addingTimeInterval(203), lapDuration: 89)
         ]
         let rc = [
-            OpenF1RaceControl(date: base.addingTimeInterval(95), lapNumber: 2, category: "SafetyCar", flag: nil, message: "SAFETY CAR DEPLOYED"),
-            OpenF1RaceControl(date: base.addingTimeInterval(190), lapNumber: 3, category: "Flag", flag: "GREEN", message: "TRACK CLEAR")
+            F1RaceControl(date: base.addingTimeInterval(95), lapNumber: 2, category: "SafetyCar", flag: nil, message: "SAFETY CAR DEPLOYED"),
+            F1RaceControl(date: base.addingTimeInterval(190), lapNumber: 3, category: "Flag", flag: "GREEN", message: "TRACK CLEAR")
         ]
 
         let trace = RaceGraphBuilder.buildRaceTrace(
@@ -88,8 +88,8 @@ struct RaceGraphBuilderTests {
             currentLap: 3,
             drivers: [ver, nor],
             laps: laps,
-            stints: [OpenF1Stint(driverNumber: 1, stintNumber: 1, lapStart: 1, lapEnd: 3, compound: "MEDIUM")],
-            pitStops: [OpenF1Pit(driverNumber: 4, date: base.addingTimeInterval(92), lapNumber: 2, pitDuration: 22.5)],
+            stints: [F1Stint(driverNumber: 1, stintNumber: 1, lapStart: 1, lapEnd: 3, compound: "MEDIUM")],
+            pitStops: [F1Pit(driverNumber: 4, date: base.addingTimeInterval(92), lapNumber: 2, pitDuration: 22.5)],
             raceControl: rc
         )
 
@@ -146,9 +146,9 @@ struct RaceGraphBuilderTests {
         #expect(RaceGraphBuilder.estimatedPitLoss(from: [], circuitKey: 9999) == 22.0) // default
 
         let stops = [
-            OpenF1Pit(driverNumber: 1, date: Date(), lapNumber: 15, pitDuration: 23.1),
-            OpenF1Pit(driverNumber: 4, date: Date(), lapNumber: 16, pitDuration: 23.7),
-            OpenF1Pit(driverNumber: 16, date: Date(), lapNumber: 17, pitDuration: 24.1)
+            F1Pit(driverNumber: 1, date: Date(), lapNumber: 15, pitDuration: 23.1),
+            F1Pit(driverNumber: 4, date: Date(), lapNumber: 16, pitDuration: 23.7),
+            F1Pit(driverNumber: 16, date: Date(), lapNumber: 17, pitDuration: 24.1)
         ]
         #expect(RaceGraphBuilder.estimatedPitLoss(from: stops, circuitKey: 61) == 23.5)
     }

@@ -4,41 +4,25 @@ import Testing
 @testable import PitWallDataEngine
 import PitWallShared
 
-@Suite("OpenF1 Decoding, TimingSnapshotBuilder & LiveTelemetryStore")
-struct OpenF1DecodingAndSnapshotTests {
-    @Test("Replay listings exclude future, ongoing and cancelled sessions")
-    func replayCalendar() throws {
-        let data = Data("""
-        [
-          {"session_key":1,"date_start":"2027-03-01T10:00:00Z","date_end":"2027-03-01T12:00:00Z"},
-          {"session_key":2,"date_start":"2027-03-01T10:00:00Z","date_end":"2027-03-01T12:00:00Z","is_cancelled":true}
-        ]
-        """.utf8)
-        let sessions = try OpenF1DateParser.makeDecoder().decode([OpenF1Session].self, from: data)
-        let end = sessions[0].dateEnd
-        #expect(!sessions[0].eligibleForReplay(at: end - 86400))
-        #expect(!sessions[0].eligibleForReplay(at: end - 1))
-        #expect(sessions[0].eligibleForReplay(at: end))
-        #expect(!sessions[1].eligibleForReplay(at: end + 86400))
-    }
-
-    @Test("OpenF1DateParser handles fractional seconds, whole seconds, and offsets")
+@Suite("Telemetry decoding, TimingSnapshotBuilder & LiveTelemetryStore")
+struct TelemetrySnapshotTests {
+    @Test("F1DateParser handles fractional seconds, whole seconds, and offsets")
     func flexibleDateParsing() {
-        let d1 = OpenF1DateParser.parse("2025-07-27T13:04:00.250+00:00")
-        let d2 = OpenF1DateParser.parse("2025-07-27T13:04:00.250000Z")
-        let d3 = OpenF1DateParser.parse("2025-07-27T13:04:00Z")
-        let d4 = OpenF1DateParser.parse("2025-07-27T15:04:00.250+02:00")
+        let d1 = F1DateParser.parse("2025-07-27T13:04:00.250+00:00")
+        let d2 = F1DateParser.parse("2025-07-27T13:04:00.250000Z")
+        let d3 = F1DateParser.parse("2025-07-27T13:04:00Z")
+        let d4 = F1DateParser.parse("2025-07-27T15:04:00.250+02:00")
 
         #expect(d1 != nil && d2 != nil && d3 != nil && d4 != nil)
         #expect(abs(d1!.timeIntervalSince(d2!)) < 1e-6)
         #expect(abs(d1!.timeIntervalSince(d4!)) < 1e-6)
         #expect(abs(d1!.timeIntervalSince(d3!) - 0.25) < 1e-6)
-        #expect(OpenF1DateParser.parse("not-a-date") == nil)
+        #expect(F1DateParser.parse("not-a-date") == nil)
     }
 
     @Test("BundledDemoSample round-trips cleanly with ISO-8601 dates and SIMD3 arrays")
     func bundledDemoRoundTrip() throws {
-        let t0 = OpenF1DateParser.parse("2025-07-27T13:00:00.000Z")!
+        let t0 = F1DateParser.parse("2025-07-27T13:00:00.000Z")!
         let t1 = t0.addingTimeInterval(120)
 
         let sample = BundledDemoSample(
@@ -67,13 +51,13 @@ struct OpenF1DecodingAndSnapshotTests {
                 DriverInfo(driverNumber: 1, acronym: "VER", fullName: "Max Verstappen", teamName: "Red Bull Racing", teamColorHex: "3671C6")
             ],
             locationSamples: [
-                OpenF1Location(driverNumber: 1, date: t0, x: 0, y: 0, z: 400)
+                F1Location(driverNumber: 1, date: t0, x: 0, y: 0, z: 400)
             ],
             carDataSamples: [
-                OpenF1CarData(driverNumber: 1, date: t0, speed: 280, rpm: 11200, nGear: 7, throttle: 100, brake: 0, drs: 12)
+                F1CarData(driverNumber: 1, date: t0, speed: 280, rpm: 11200, nGear: 7, throttle: 100, brake: 0, drs: 12)
             ],
             laps: [
-                OpenF1Lap(
+                F1Lap(
                     driverNumber: 1,
                     lapNumber: 1,
                     dateStart: t0,
@@ -85,23 +69,23 @@ struct OpenF1DecodingAndSnapshotTests {
                 )
             ],
             stints: [
-                OpenF1Stint(driverNumber: 1, stintNumber: 1, lapStart: 1, compound: "MEDIUM", tyreAgeAtStart: 2)
+                F1Stint(driverNumber: 1, stintNumber: 1, lapStart: 1, compound: "MEDIUM", tyreAgeAtStart: 2)
             ],
             pitStops: [
-                OpenF1Pit(driverNumber: 1, date: t0.addingTimeInterval(60), lapNumber: 1, pitDuration: 22.3)
+                F1Pit(driverNumber: 1, date: t0.addingTimeInterval(60), lapNumber: 1, pitDuration: 22.3)
             ],
             raceControl: [
-                OpenF1RaceControl(date: t0.addingTimeInterval(10), lapNumber: 1, category: "Flag", flag: "YELLOW", scope: "Sector", sector: 2, message: "YELLOW IN SECTOR 2")
+                F1RaceControl(date: t0.addingTimeInterval(10), lapNumber: 1, category: "Flag", flag: "YELLOW", scope: "Sector", sector: 2, message: "YELLOW IN SECTOR 2")
             ]
         )
 
-        let encoder = OpenF1DateParser.makeEncoder()
+        let encoder = F1DateParser.makeEncoder()
         let jsonData = try encoder.encode(sample)
         let jsonString = String(data: jsonData, encoding: .utf8)!
         // Ensure SIMD3<Float> encoded as array `[x,y,z]`
         #expect(jsonString.contains("[0,0,400]") || jsonString.contains("[0.0,0.0,400.0]"))
 
-        let decoded = try OpenF1DateParser.makeDecoder().decode(BundledDemoSample.self, from: jsonData)
+        let decoded = try F1DateParser.makeDecoder().decode(BundledDemoSample.self, from: jsonData)
         #expect(decoded.session.sessionKey == 999901)
         #expect(decoded.circuit.trackPoints.count == 4)
         #expect(decoded.drivers.count == 1)
@@ -113,7 +97,7 @@ struct OpenF1DecodingAndSnapshotTests {
 
     @Test("TimingSnapshotBuilder computes positions, sectors, tires, mini-sectors, and per-sector flags")
     func timingSnapshotBuilderAccuracy() {
-        let t0 = OpenF1DateParser.parse("2025-07-27T13:00:00Z")!
+        let t0 = F1DateParser.parse("2025-07-27T13:00:00Z")!
         let queryTime = t0.addingTimeInterval(110)
 
         let circuit = CircuitLayout(
@@ -144,23 +128,23 @@ struct OpenF1DecodingAndSnapshotTests {
         buffer.appendLocation(driverNumber: 4, timestamp: queryTime, position: SIMD3(200, 100, 0))
         buffer.appendLocation(driverNumber: 1, timestamp: queryTime, position: SIMD3(100, 0, 0))
 
-        let laps: [OpenF1Lap] = [
-            OpenF1Lap(driverNumber: 1, lapNumber: 1, dateStart: t0, lapDuration: 90.0, durationSector1: 28.0, durationSector2: 34.0, durationSector3: 28.0, segmentsSector1: [2049, 2051]),
-            OpenF1Lap(driverNumber: 1, lapNumber: 2, dateStart: t0.addingTimeInterval(90), durationSector1: 28.5),
-            OpenF1Lap(driverNumber: 4, lapNumber: 1, dateStart: t0, lapDuration: 89.5, durationSector1: 28.2, durationSector2: 33.5, durationSector3: 27.8, segmentsSector1: [2051, 2048, 2064]),
-            OpenF1Lap(driverNumber: 4, lapNumber: 2, dateStart: t0.addingTimeInterval(89.5), durationSector1: 27.9)
+        let laps: [F1Lap] = [
+            F1Lap(driverNumber: 1, lapNumber: 1, dateStart: t0, lapDuration: 90.0, durationSector1: 28.0, durationSector2: 34.0, durationSector3: 28.0, segmentsSector1: [2049, 2051]),
+            F1Lap(driverNumber: 1, lapNumber: 2, dateStart: t0.addingTimeInterval(90), durationSector1: 28.5),
+            F1Lap(driverNumber: 4, lapNumber: 1, dateStart: t0, lapDuration: 89.5, durationSector1: 28.2, durationSector2: 33.5, durationSector3: 27.8, segmentsSector1: [2051, 2048, 2064]),
+            F1Lap(driverNumber: 4, lapNumber: 2, dateStart: t0.addingTimeInterval(89.5), durationSector1: 27.9)
         ]
 
-        let stints: [OpenF1Stint] = [
-            OpenF1Stint(driverNumber: 1, stintNumber: 1, lapStart: 1, lapEnd: 10, compound: "MEDIUM", tyreAgeAtStart: 0),
-            OpenF1Stint(driverNumber: 4, stintNumber: 1, lapStart: 1, lapEnd: 10, compound: "SOFT", tyreAgeAtStart: 3)
+        let stints: [F1Stint] = [
+            F1Stint(driverNumber: 1, stintNumber: 1, lapStart: 1, lapEnd: 10, compound: "MEDIUM", tyreAgeAtStart: 0),
+            F1Stint(driverNumber: 4, stintNumber: 1, lapStart: 1, lapEnd: 10, compound: "SOFT", tyreAgeAtStart: 3)
         ]
 
-        let raceControl: [OpenF1RaceControl] = [
-            OpenF1RaceControl(date: t0.addingTimeInterval(10), lapNumber: 1, category: "Flag", flag: "GREEN", scope: "Track", message: "GREEN LIGHT - PIT EXIT OPEN"),
-            OpenF1RaceControl(date: t0.addingTimeInterval(50), lapNumber: 1, category: "Flag", flag: "YELLOW", scope: "Sector", sector: 2, message: "YELLOW IN SECTOR 2"),
-            OpenF1RaceControl(date: t0.addingTimeInterval(80), lapNumber: 1, category: "Flag", flag: "DOUBLE YELLOW", scope: "Sector", sector: 3, message: "DOUBLE YELLOW IN SECTOR 3"),
-            OpenF1RaceControl(date: t0.addingTimeInterval(95), lapNumber: 2, category: "Drs", message: "DRS ENABLED") // Must NOT clear flags!
+        let raceControl: [F1RaceControl] = [
+            F1RaceControl(date: t0.addingTimeInterval(10), lapNumber: 1, category: "Flag", flag: "GREEN", scope: "Track", message: "GREEN LIGHT - PIT EXIT OPEN"),
+            F1RaceControl(date: t0.addingTimeInterval(50), lapNumber: 1, category: "Flag", flag: "YELLOW", scope: "Sector", sector: 2, message: "YELLOW IN SECTOR 2"),
+            F1RaceControl(date: t0.addingTimeInterval(80), lapNumber: 1, category: "Flag", flag: "DOUBLE YELLOW", scope: "Sector", sector: 3, message: "DOUBLE YELLOW IN SECTOR 3"),
+            F1RaceControl(date: t0.addingTimeInterval(95), lapNumber: 2, category: "Drs", message: "DRS ENABLED") // Must NOT clear flags!
         ]
 
         let snapshot = TimingSnapshotBuilder.build(
@@ -212,14 +196,14 @@ struct OpenF1DecodingAndSnapshotTests {
 
     @Test("TimingSnapshotBuilder handles Red Flag, Safety Car, and sector clear transitions")
     func flagTransitions() {
-        let t0 = OpenF1DateParser.parse("2025-07-27T13:00:00Z")!
-        let rc: [OpenF1RaceControl] = [
-            OpenF1RaceControl(date: t0.addingTimeInterval(5), category: "Flag", flag: "RED", scope: "Track", message: "RED FLAG"),
-            OpenF1RaceControl(date: t0.addingTimeInterval(30), category: "Flag", flag: "CLEAR", scope: "Track", message: "TRACK CLEAR"),
-            OpenF1RaceControl(date: t0.addingTimeInterval(40), category: "SafetyCar", message: "VIRTUAL SAFETY CAR DEPLOYED"),
-            OpenF1RaceControl(date: t0.addingTimeInterval(60), category: "SafetyCar", message: "SAFETY CAR DEPLOYED"),
-            OpenF1RaceControl(date: t0.addingTimeInterval(70), category: "Flag", flag: "YELLOW", scope: "Sector", sector: 1, message: "YELLOW IN SECTOR 1"),
-            OpenF1RaceControl(date: t0.addingTimeInterval(80), category: "Flag", flag: "CLEAR", scope: "Sector", sector: 1, message: "CLEAR IN SECTOR 1")
+        let t0 = F1DateParser.parse("2025-07-27T13:00:00Z")!
+        let rc: [F1RaceControl] = [
+            F1RaceControl(date: t0.addingTimeInterval(5), category: "Flag", flag: "RED", scope: "Track", message: "RED FLAG"),
+            F1RaceControl(date: t0.addingTimeInterval(30), category: "Flag", flag: "CLEAR", scope: "Track", message: "TRACK CLEAR"),
+            F1RaceControl(date: t0.addingTimeInterval(40), category: "SafetyCar", message: "VIRTUAL SAFETY CAR DEPLOYED"),
+            F1RaceControl(date: t0.addingTimeInterval(60), category: "SafetyCar", message: "SAFETY CAR DEPLOYED"),
+            F1RaceControl(date: t0.addingTimeInterval(70), category: "Flag", flag: "YELLOW", scope: "Sector", sector: 1, message: "YELLOW IN SECTOR 1"),
+            F1RaceControl(date: t0.addingTimeInterval(80), category: "Flag", flag: "CLEAR", scope: "Sector", sector: 1, message: "CLEAR IN SECTOR 1")
         ]
         let buf = TelemetryRingBuffer()
 
@@ -237,7 +221,7 @@ struct OpenF1DecodingAndSnapshotTests {
     @Test("LiveTelemetryStore loads demo, advances/loops replay, seeks, adjusts delay, and aligns to video")
     @MainActor
     func liveTelemetryStoreWorkflow() throws {
-        let t0 = OpenF1DateParser.parse("2025-07-27T13:00:00Z")!
+        let t0 = F1DateParser.parse("2025-07-27T13:00:00Z")!
         let sample = BundledDemoSample(
             session: SessionSummary(
                 sessionKey: 999901,
@@ -261,28 +245,28 @@ struct OpenF1DecodingAndSnapshotTests {
                 DriverInfo(driverNumber: 1, acronym: "VER", fullName: "Max Verstappen", teamColorHex: "3671C6")
             ],
             locationSamples: [
-                OpenF1Location(driverNumber: 1, date: t0, x: 0, y: 0, z: 0),
-                OpenF1Location(driverNumber: 1, date: t0.addingTimeInterval(10), x: 100, y: 0, z: 0)
+                F1Location(driverNumber: 1, date: t0, x: 0, y: 0, z: 0),
+                F1Location(driverNumber: 1, date: t0.addingTimeInterval(10), x: 100, y: 0, z: 0)
             ],
             carDataSamples: [
-                OpenF1CarData(driverNumber: 1, date: t0, speed: 200, nGear: 5, throttle: 80, brake: 0, drs: 8),
-                OpenF1CarData(driverNumber: 1, date: t0.addingTimeInterval(2), speed: 220, nGear: 6, throttle: 90, brake: 0, drs: 8),
-                OpenF1CarData(driverNumber: 1, date: t0.addingTimeInterval(4), speed: 240, nGear: 6, throttle: 95, brake: 0, drs: 10),
-                OpenF1CarData(driverNumber: 1, date: t0.addingTimeInterval(6), speed: 260, nGear: 7, throttle: 100, brake: 0, drs: 12),
-                OpenF1CarData(driverNumber: 1, date: t0.addingTimeInterval(8), speed: 280, nGear: 7, throttle: 100, brake: 0, drs: 12),
-                OpenF1CarData(driverNumber: 1, date: t0.addingTimeInterval(10), speed: 300, nGear: 8, throttle: 100, brake: 0, drs: 12)
+                F1CarData(driverNumber: 1, date: t0, speed: 200, nGear: 5, throttle: 80, brake: 0, drs: 8),
+                F1CarData(driverNumber: 1, date: t0.addingTimeInterval(2), speed: 220, nGear: 6, throttle: 90, brake: 0, drs: 8),
+                F1CarData(driverNumber: 1, date: t0.addingTimeInterval(4), speed: 240, nGear: 6, throttle: 95, brake: 0, drs: 10),
+                F1CarData(driverNumber: 1, date: t0.addingTimeInterval(6), speed: 260, nGear: 7, throttle: 100, brake: 0, drs: 12),
+                F1CarData(driverNumber: 1, date: t0.addingTimeInterval(8), speed: 280, nGear: 7, throttle: 100, brake: 0, drs: 12),
+                F1CarData(driverNumber: 1, date: t0.addingTimeInterval(10), speed: 300, nGear: 8, throttle: 100, brake: 0, drs: 12)
             ],
             laps: [
-                OpenF1Lap(driverNumber: 1, lapNumber: 1, dateStart: t0, durationSector1: 28.0)
+                F1Lap(driverNumber: 1, lapNumber: 1, dateStart: t0, durationSector1: 28.0)
             ],
             stints: [
-                OpenF1Stint(driverNumber: 1, stintNumber: 1, lapStart: 1, compound: "SOFT", tyreAgeAtStart: 0)
+                F1Stint(driverNumber: 1, stintNumber: 1, lapStart: 1, compound: "SOFT", tyreAgeAtStart: 0)
             ],
             pitStops: [],
             raceControl: []
         )
 
-        let data = try OpenF1DateParser.makeEncoder().encode(sample)
+        let data = try F1DateParser.makeEncoder().encode(sample)
         let store = LiveTelemetryStore(loopsReplay: true)
         try store.loadBundledDemo(data: data)
 

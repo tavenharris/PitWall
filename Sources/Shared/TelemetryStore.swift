@@ -20,7 +20,7 @@ public protocol TelemetryStore: AnyObject, Observable {
     /// Snapshot map of the latest frame per driver at the current effective timestamp (for UI gauges).
     var latestFramesByDriver: [Int: TelemetryFrame] { get }
 
-    /// Smoothly interpolated raw OpenF1 `(x, y, z)` position at `timestamp`, safe to invoke at 90fps.
+    /// Smoothly interpolated raw F1 `(x, y, z)` position at `timestamp`, safe to invoke at 90fps.
     func interpolatedPosition(for driverNumber: Int, at timestamp: Date) -> SIMD3<Float>?
     /// Nearest / interpolated telemetry frame (speed, gear, throttle, brake, DRS) at `timestamp`.
     func latestFrame(for driverNumber: Int, at timestamp: Date) -> TelemetryFrame?

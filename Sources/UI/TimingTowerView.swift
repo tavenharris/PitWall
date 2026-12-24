@@ -451,7 +451,7 @@ private struct TimingTowerRow: View {
         return Color(pitWallRGB: driver.teamColorRGB)
     }
 
-    // OpenF1 includes sponsor names and uses RB for some earlier Racing Bulls entries.
+    // F1 includes sponsor names and uses RB for some earlier Racing Bulls entries.
     private func teamLogoName(_ name: String) -> String? {
         let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
         switch key {

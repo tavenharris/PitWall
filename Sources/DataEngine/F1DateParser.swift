@@ -1,13 +1,13 @@
 import Foundation
 
-/// Flexible ISO-8601 / RFC-3339 date parser and JSON coder factory for OpenF1 and PitWall fixtures.
+/// Flexible ISO-8601 / RFC-3339 date parser and JSON coder factory for F1 and PitWall fixtures.
 ///
 /// Handles fractional seconds of any precision (1–9 digits) as well as whole-second timestamps,
 /// trailing `Z`, explicit timezone offsets (`+00:00`, `-04:00`, `+0200`), or space separators:
 /// - `2025-07-27T13:04:00.250+00:00`
 /// - `2025-07-27T13:04:00.250000Z`
 /// - `2025-07-27T13:04:00Z`
-public enum OpenF1DateParser: Sendable {
+public enum F1DateParser: Sendable {
     private final class FormatterBox: @unchecked Sendable {
         let lock = NSLock()
         let baseFormatter: ISO8601DateFormatter
@@ -39,7 +39,7 @@ public enum OpenF1DateParser: Sendable {
 
     private static let formatterBox = FormatterBox()
 
-    /// Parses an OpenF1 ISO-8601 timestamp string into a `Date`.
+    /// Parses an ISO-8601 timestamp string into a `Date`.
     public static func parse(_ rawString: String) -> Date? {
         var trimmed = rawString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -103,14 +103,14 @@ public enum OpenF1DateParser: Sendable {
         formatterBox.format(date)
     }
 
-    /// Returns a `JSONDecoder` configured for OpenF1 dates (fractional & whole ISO-8601)
+    /// Returns a `JSONDecoder` configured for F1 dates (fractional & whole ISO-8601)
     /// and standard `SIMD3<Float>` `[x, y, z]` array decoding.
     public static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let string = try container.decode(String.self)
-            guard let date = OpenF1DateParser.parse(string) else {
+            guard let date = F1DateParser.parse(string) else {
                 throw DecodingError.dataCorruptedError(
                     in: container,
                     debugDescription: "Invalid ISO-8601 date string: '\(string)'"
@@ -121,13 +121,13 @@ public enum OpenF1DateParser: Sendable {
         return decoder
     }
 
-    /// Returns a `JSONEncoder` configured for OpenF1 ISO-8601 UTC dates with fractional seconds
+    /// Returns a `JSONEncoder` configured for F1 ISO-8601 UTC dates with fractional seconds
     /// and standard `SIMD3<Float>` `[x, y, z]` array encoding.
     public static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
-            try container.encode(OpenF1DateParser.format(date))
+            try container.encode(F1DateParser.format(date))
         }
         return encoder
     }

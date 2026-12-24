@@ -126,7 +126,7 @@ public actor F1TVCatalogClient {
         self.session = session
     }
 
-    /// Resolves the exact F1 TV replay `/detail/{id}/{slug}?action=play` URL for an OpenF1 session.
+    /// Resolves the exact F1 TV replay `/detail/{id}/{slug}?action=play` URL for an F1 session.
     public func resolveRaceURL(for summary: SessionSummary) async -> CatalogMatch? {
         if let cached = resolvedCacheBySessionKey[summary.sessionKey] {
             return cached

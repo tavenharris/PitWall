@@ -2,17 +2,8 @@ import Foundation
 import PitWallShared
 import simd
 
-struct OpenF1Result: Decodable, Sendable {
-    let driverNumber: Int
-    let dnf: Bool
-    let dns: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case driverNumber = "driver_number"
-        case dnf, dns
-    }
-
-    static func retirementTimes(results: [Self], laps: [OpenF1Lap], messages: [OpenF1RaceControl]) -> [Int: Date] {
+enum RaceControlHistory {
+    static func retirementTimes(messages: [F1RaceControl]) -> [Int: Date] {
         var times: [Int: Date] = [:]
         for event in messages.sorted(by: { $0.date < $1.date }) {
             let text = event.message?.uppercased() ?? ""
@@ -21,27 +12,6 @@ struct OpenF1Result: Decodable, Sendable {
                   text.contains(/\b(RETIRED|HAS RETIRED FROM THE RACE|DID NOT START|DID NOT FINISH|DNF|DNS)\b/)
             else { continue }
             times[number] = event.date
-        }
-        for result in results {
-            let number = result.driverNumber
-            if result.dns {
-                times[number] = .distantPast
-                continue
-            }
-            guard result.dnf, times[number] == nil,
-                  let last = laps.filter({ $0.driverNumber == number && $0.dateStart != nil })
-                    .max(by: { $0.lapNumber < $1.lapNumber }),
-                  let start = last.dateStart else { continue }
-            let sectors = [last.durationSector1, last.durationSector2, last.durationSector3]
-                .compactMap { $0 }.filter { $0 > 0 }.reduce(0, +)
-            let lastSplit = start.addingTimeInterval(max(last.lapDuration ?? 0, sectors))
-            // A stop alone can be temporary. Only use it on the final lap of a confirmed DNF.
-            let stop = messages.filter {
-                $0.driverNumber == number && $0.date >= lastSplit &&
-                $0.message?.uppercased().contains("STOPPED") == true
-            }.map(\.date).min()
-            // Results have no retirement timestamp. Allow one more sector after the last split.
-            times[number] = stop ?? lastSplit.addingTimeInterval(30)
         }
         return times
     }
@@ -56,7 +26,7 @@ public struct QualifyingPeriod: Sendable {
     let participants: Set<Int>?
 
     static func periods(
-        messages: [OpenF1RaceControl], scheduledStart: Date, sprint: Bool, laps: [OpenF1Lap] = []
+        messages: [F1RaceControl], scheduledStart: Date, sprint: Bool, laps: [F1Lap] = []
     ) -> [Self] {
         let prefix = sprint ? "SQ" : "Q"
         var periods: [Self] = []
@@ -99,7 +69,7 @@ public struct QualifyingPeriod: Sendable {
     }
 
     func hasFinished(
-        driver: Int, laps: [OpenF1Lap], at timestamp: Date,
+        driver: Int, laps: [F1Lap], at timestamp: Date,
         ringBuffer: TelemetryRingBuffer, track: TrackArcTable
     ) -> Bool {
         guard let finish, timestamp >= finish, participants?.contains(driver) != false else { return false }
@@ -132,8 +102,8 @@ public struct QualifyingPeriod: Sendable {
         )
     }
 
-    // FIA lap numbers can differ from OpenF1. Match the driver's published time instead.
-    func deletedTimes(in messages: [OpenF1RaceControl], at timestamp: Date) -> [Int: Set<Int>] {
+    // FIA lap numbers can differ from the timing feed. Match the driver's published time instead.
+    func deletedTimes(in messages: [F1RaceControl], at timestamp: Date) -> [Int: Set<Int>] {
         var deleted: [Int: Set<Int>] = [:]
         for event in messages.filter({ $0.date >= start && $0.date <= timestamp }).sorted(by: { $0.date < $1.date }) {
             guard let match = event.message?.firstMatch(of: /CAR\s+(\d+).*?TIME (\d+):(\d\d)\.(\d{3}) (DELETED|REINSTATED)/),
@@ -147,15 +117,15 @@ public struct QualifyingPeriod: Sendable {
     }
 }
 
-/// Builds a rich `TimingSnapshot` at any playback or live timestamp from OpenF1 streams,
+/// Builds a rich `TimingSnapshot` at any playback or live timestamp from F1 streams,
 /// circuit centerline geometry, and the interpolated `TelemetryRingBuffer`.
 public enum TimingSnapshotBuilder: Sendable {
     private static let sectorEpsilon: TimeInterval = 1e-6
 
-    // OpenF1 supplies ordered colors but no individual segment crossing times.
+    // F1 supplies ordered colors but no individual segment crossing times.
     // Recompute from the replay clock so rewinding also hides future segments.
     private static func visibleMiniSectors(
-        driverLaps: [OpenF1Lap], at timestamp: Date, estimatedLapSeconds: Double
+        driverLaps: [F1Lap], at timestamp: Date, estimatedLapSeconds: Double
     ) -> [[MiniSectorStatus]] {
         guard let lap = driverLaps.last, let start = lap.dateStart else { return [[], [], []] }
         let elapsed = timestamp.timeIntervalSince(start)
@@ -202,21 +172,20 @@ public enum TimingSnapshotBuilder: Sendable {
     public static func build(
         at timestamp: Date,
         drivers: [DriverInfo],
-        laps: [OpenF1Lap],
-        stints: [OpenF1Stint],
-        pitStops: [OpenF1Pit],
-        raceControl: [OpenF1RaceControl],
+        laps: [F1Lap],
+        stints: [F1Stint],
+        pitStops: [F1Pit],
+        raceControl: [F1RaceControl],
         circuit: CircuitLayout?,
         ringBuffer: TelemetryRingBuffer,
-        positionHistory: [OpenF1Position] = [],
-        replayIntervals: ReplayIntervals? = nil,
+        positionHistory: [F1Position] = [],
         retirementTimes: [Int: Date] = [:],
         qualifying: QualifyingPeriod? = nil,
         totalLapsOverride: Int? = nil,
         maxMessages: Int = 20
     ) -> TimingSnapshot {
         // 1. Filter laps started by `timestamp` (keep laps without dateStart for static fixtures).
-        var lapsByDriver: [Int: [OpenF1Lap]] = [:]
+        var lapsByDriver: [Int: [F1Lap]] = [:]
         var maxLapInDataset = 0
         var validLapDurations: [TimeInterval] = []
 
@@ -281,7 +250,7 @@ public enum TimingSnapshotBuilder: Sendable {
         let estimatedLapSeconds = median(of: validLapDurations) ?? 90.0
 
         // 4. Index stints & pit stops up to `timestamp`.
-        var stintsByDriver: [Int: [OpenF1Stint]] = [:]
+        var stintsByDriver: [Int: [F1Stint]] = [:]
         for stint in stints {
             stintsByDriver[stint.driverNumber, default: []].append(stint)
         }
@@ -362,7 +331,7 @@ public enum TimingSnapshotBuilder: Sendable {
                 let baseAge = stint.tyreAgeAtStart ?? 0
                 let ageLaps = baseAge + max(0, effectiveLap - startLap)
                 tireCompoundByDriver[driverNumber] = TireInfo(
-                    compound: TireCompound.from(openF1Compound: stint.compound),
+                    compound: TireCompound.from(compound: stint.compound),
                     ageLaps: ageLaps,
                     stintNumber: stint.stintNumber
                 )
@@ -410,7 +379,7 @@ public enum TimingSnapshotBuilder: Sendable {
 
         // 6. Sort classification P1..PN and compute gaps/intervals.
         // Position is a sparse change feed. Reconstruct as of the playhead even after a backward seek.
-        var latest: [Int: OpenF1Position] = [:]
+        var latest: [Int: F1Position] = [:]
         for update in positionHistory where update.date <= timestamp && update.position > 0 {
             if let previous = latest[update.driverNumber], previous.date > update.date { continue }
             latest[update.driverNumber] = update
@@ -471,17 +440,6 @@ public enum TimingSnapshotBuilder: Sendable {
                 gapText = "LEADER"
                 intervalText = "—"
                 intervalSeconds = nil
-            } else if let replayIntervals {
-                let sample = replayIntervals.latest(for: record.driverNumber, at: timestamp)
-                // Don't carry a gap across a change of leader or an interval across a pass.
-                let driverChange = latest[record.driverNumber]?.date ?? .distantPast
-                let leaderChange = latest[sortedRecords[0].driverNumber]?.date ?? .distantPast
-                let aheadChange = latest[sortedRecords[index - 1].driverNumber]?.date ?? .distantPast
-                let gap = sample.flatMap { $0.date >= max(driverChange, leaderChange) ? $0.gapToLeader : nil }
-                let interval = sample.flatMap { $0.date >= max(driverChange, aheadChange) ? $0.interval : nil }
-                gapText = gap?.display ?? "—"
-                intervalText = interval?.display ?? "—"
-                intervalSeconds = interval?.seconds
             } else if !record.hasLapOrTrackData {
                 gapText = "—"
                 intervalText = "—"
@@ -545,7 +503,7 @@ public enum TimingSnapshotBuilder: Sendable {
                 if record.isInPit && timestamp >= chequeredAt {
                     return true
                 }
-                // Safety fallback if a driver's final lap duration is missing from OpenF1.
+                // Safety fallback if a driver's final lap duration is missing from F1.
                 return timestamp >= chequeredAt.addingTimeInterval(max(estimatedLapSeconds * 1.25, 110.0))
             }()
 
@@ -589,7 +547,7 @@ public enum TimingSnapshotBuilder: Sendable {
     // MARK: - Helpers
 
     private static func evaluateRaceControl(
-        _ messages: [OpenF1RaceControl],
+        _ messages: [F1RaceControl],
         at timestamp: Date,
         circuit: CircuitLayout?,
         maxMessages: Int
@@ -639,7 +597,7 @@ public enum TimingSnapshotBuilder: Sendable {
                 || upperText.contains("NO FURTHER")
             if isStewardOrNote { continue }
 
-            let parsed = TrackFlagStatus.from(openF1Flag: msg.flag, category: msg.category, message: msg.message)
+            let parsed = TrackFlagStatus.from(flag: msg.flag, category: msg.category, message: msg.message)
             let isClearMessage = rawFlag.contains("CLEAR")
                 || rawFlag == "GREEN"
                 || upperText.contains("GREEN LIGHT")
@@ -695,7 +653,7 @@ public enum TimingSnapshotBuilder: Sendable {
         return (globalFlag, sectorFlags, Array(recentMessages), chequeredAt)
     }
 
-    private static func activeStint(from sortedStints: [OpenF1Stint], atLap lap: Int) -> OpenF1Stint? {
+    private static func activeStint(from sortedStints: [F1Stint], atLap lap: Int) -> F1Stint? {
         if let exact = sortedStints.last(where: { stint in
             let start = stint.lapStart ?? 1
             if let end = stint.lapEnd {

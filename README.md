@@ -2,7 +2,7 @@
 
 A visionOS spatial racing telemetry, timing, and multi-stream broadcast companion built with SwiftUI, RealityKit, and Swift 6.
 
-PitWall launches with a bundled Spa-Francorchamps demo session so the timing tower, 3D tabletop circuit, and replay telemetry are immediately available, and supports live/historical session data via OpenF1, circuit geometry via MultiViewer, and synchronized F1 TV World Feed & driver onboard video windows.
+PitWall uses F1 TV sign-in to access live timing and archived sessions directly from Formula 1. MultiViewer provides circuit geometry. The F1 TV World Feed drives playback across driver onboards and telemetry windows.
 
 ## Features
 
@@ -26,7 +26,7 @@ The codebase is split into a cross-platform Swift Package (`PitWallSpatialCore` 
 ```text
 Sources/
 ├── Shared/         # PitWallShared: core models, PlaybackSyncCoordinator, TrackCoordinateNormalizer, RaceGraphModels
-├── DataEngine/     # PitWallDataEngine: OpenF1 clients, F1TVCatalogClient, MultiViewerCircuitClient, LiveTelemetryStore, TelemetryRingBuffer, RaceGraphBuilder
+├── DataEngine/     # PitWallDataEngine: F1Archive, F1TimingConnection, F1LiveTiming, F1TVCatalogClient, MultiViewerCircuitClient, LiveTelemetryStore, TelemetryRingBuffer, RaceGraphBuilder
 ├── SpatialTrack/   # RealityKit tabletop circuit mesh, car marker entities, and telemetry system
 ├── UI/             # SwiftUI views (RaceHubView, TimingTowerView, RaceGraphsView, DriverTelemetryInspectorView, SettingsView, etc.)
 ├── VideoPlayer/    # F1 TV WebView wrapper, Shaka Player replay backend, AVPlayer fallback, and session auth

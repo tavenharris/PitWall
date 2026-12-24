@@ -184,7 +184,7 @@ public struct DriverInfo: Codable, Hashable, Sendable, Identifiable {
 public struct TelemetryFrame: Codable, Hashable, Sendable {
     public let timestamp: Date
     public let driverNumber: Int
-    /// Raw OpenF1 / circuit coordinate (x, y horizontal, z elevation).
+    /// Raw F1 / circuit coordinate (x, y horizontal, z elevation).
     public let position: SIMD3<Float>
     /// Speed in km/h.
     public let speed: Int
@@ -194,7 +194,7 @@ public struct TelemetryFrame: Codable, Hashable, Sendable {
     public let throttle: Int
     /// Brake percentage / pressure 0 .. 100.
     public let brake: Int
-    /// Raw OpenF1 DRS status integer (0/1 off, 8 eligible, 10/12/14 active).
+    /// Raw F1 DRS status integer (0/1 off, 8 eligible, 10/12/14 active).
     public let drs: Int
     /// Engine RPM (0 when unavailable).
     public let rpm: Int
@@ -247,7 +247,7 @@ public enum TrackFlagStatus: String, Codable, Hashable, Sendable {
     case red = "RED"
     case chequered = "CHEQUERED"
 
-    public static func from(openF1Flag flag: String?, category: String?, message: String? = nil) -> TrackFlagStatus {
+    public static func from(flag flag: String?, category: String?, message: String? = nil) -> TrackFlagStatus {
         let f = (flag ?? "").uppercased()
         let c = (category ?? "").uppercased()
         let m = (message ?? "").uppercased()
@@ -300,7 +300,7 @@ public enum TireCompound: String, Codable, Hashable, Sendable {
         }
     }
 
-    public static func from(openF1Compound raw: String?) -> TireCompound {
+    public static func from(compound raw: String?) -> TireCompound {
         switch (raw ?? "").uppercased() {
         case "SOFT", "S": .soft
         case "MEDIUM", "M": .medium

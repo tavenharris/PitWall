@@ -73,11 +73,11 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
         lock.unlock()
     }
 
-    public func appendLocation(_ sample: OpenF1Location) {
+    public func appendLocation(_ sample: F1Location) {
         appendLocation(driverNumber: sample.driverNumber, timestamp: sample.date, position: sample.position)
     }
 
-    public func appendLocations(_ samples: [OpenF1Location]) {
+    public func appendLocations(_ samples: [F1Location]) {
         guard !samples.isEmpty else { return }
         lock.lock()
         for sample in samples {
@@ -125,7 +125,7 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
         lock.unlock()
     }
 
-    public func appendCarData(_ sample: OpenF1CarData) {
+    public func appendCarData(_ sample: F1CarData) {
         appendCarData(
             driverNumber: sample.driverNumber,
             timestamp: sample.date,
@@ -138,7 +138,7 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
         )
     }
 
-    public func appendCarData(_ samples: [OpenF1CarData]) {
+    public func appendCarData(_ samples: [F1CarData]) {
         guard !samples.isEmpty else { return }
         lock.lock()
         for sample in samples {
@@ -259,7 +259,7 @@ public final class TelemetryRingBuffer: @unchecked Sendable {
     }
 
     /// Test consecutive recorded XY samples against a finite, directional finish line.
-    /// OpenF1 coordinates are in decimetres. Reject pit-lane passes and telemetry jumps.
+    /// F1 coordinates are in decimetres. Reject pit-lane passes and telemetry jumps.
     func crossedFinishLine(
         driver: Int, from flag: Date, through playhead: Date,
         line: SIMD2<Float>, forward: SIMD2<Float>

@@ -36,7 +36,7 @@ public struct CockpitMotion: Sendable {
                 forwardG = min(3, max(-6, Float(current.speed - before.speed) / (3.6 * dt * gravity)))
             }
         }
-        // OpenF1 positions are in decimeters. Estimate curvature from consecutive chords.
+        // F1 positions are in decimeters. Estimate curvature from consecutive chords.
         if points.count == 3, current.speed > 30, !points.contains(.zero) {
             let a = SIMD2<Float>(points[1].x - points[0].x, points[1].y - points[0].y)
             let b = SIMD2<Float>(points[2].x - points[1].x, points[2].y - points[1].y)

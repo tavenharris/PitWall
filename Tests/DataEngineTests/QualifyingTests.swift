@@ -6,7 +6,7 @@ import PitWallShared
 @Test("Qualifying joins red flag restarts and respects delayed periods")
 func qualifyingPeriods() {
     let start = Date(timeIntervalSince1970: 1000)
-    let events: [OpenF1RaceControl] = [
+    let events: [F1RaceControl] = [
         .init(date: start, message: "SESSION STARTED"),
         .init(date: start, message: "GREEN LIGHT - PIT EXIT OPEN"),
         .init(date: start + 100, message: "SESSION ABORTED"),
@@ -25,13 +25,13 @@ func qualifyingPeriods() {
 @Test("Qualifying counts completed flying laps, handles deletions and resets on seek")
 func qualifyingTiming() {
     let start = Date(timeIntervalSince1970: 1000)
-    let events: [OpenF1RaceControl] = [
+    let events: [F1RaceControl] = [
         .init(date: start, message: "SESSION STARTED"),
         .init(date: start + 100, message: "CAR 3 (VER) TIME 1:20.000 DELETED - TRACK LIMITS AT TURN 8 LAP 3"),
         .init(date: start + 150, flag: "CHEQUERED"),
         .init(date: start + 400, message: "SESSION STARTED")
     ]
-    let laps: [OpenF1Lap] = [
+    let laps: [F1Lap] = [
         .init(driverNumber: 3, lapNumber: 1, dateStart: start, lapDuration: 80),
         .init(driverNumber: 1, lapNumber: 1, dateStart: start, lapDuration: 80.25),
         .init(driverNumber: 3, lapNumber: 2, dateStart: start + 80, lapDuration: 79),
@@ -76,8 +76,8 @@ func qualifyingGraphs() {
 func qualifyingMapRoster() {
     let start = Date(timeIntervalSince1970: 1000)
     let drivers = (1...22).map { DriverInfo(driverNumber: $0, acronym: "", fullName: "", teamColorHex: "") }
-    var events: [OpenF1RaceControl] = []
-    var laps: [OpenF1Lap] = []
+    var events: [F1RaceControl] = []
+    var laps: [F1Lap] = []
     for (index, count) in [22, 16, 10].enumerated() {
         let green = start + Double(index * 1500)
         events.append(.init(date: green, message: "SESSION STARTED"))
@@ -106,11 +106,11 @@ func qualifyingMapRoster() {
 @Test("Vegas Q3 badges persist through cooldown laps and exclude eliminated drivers")
 func qualifyingFinishBadges() {
     let zero = Date(timeIntervalSince1970: 10000)
-    let events: [OpenF1RaceControl] = [
+    let events: [F1RaceControl] = [
         .init(date: zero - 780, message: "SESSION STARTED"),
         .init(date: zero, flag: "CHEQUERED")
     ]
-    let laps: [OpenF1Lap] = [
+    let laps: [F1Lap] = [
         .init(driverNumber: 3, lapNumber: 20, dateStart: zero - 18.844, lapDuration: 94.834),
         .init(driverNumber: 3, lapNumber: 21, dateStart: zero + 75.967, lapDuration: 134.625),
         .init(driverNumber: 12, lapNumber: 25, dateStart: zero - 2.187, lapDuration: 93.893),
@@ -140,8 +140,8 @@ func qualifyingFinishBadges() {
 @Test("Missing qualifying times require a recorded forward crossing on the track")
 func qualifyingPositionFinish() {
     let zero = Date(timeIntervalSince1970: 10000)
-    let events = [OpenF1RaceControl(date: zero, flag: "CHEQUERED")]
-    let laps = [OpenF1Lap(driverNumber: 3, lapNumber: 20, dateStart: zero - 19)]
+    let events = [F1RaceControl(date: zero, flag: "CHEQUERED")]
+    let laps = [F1Lap(driverNumber: 3, lapNumber: 20, dateStart: zero - 19)]
     let period = QualifyingPeriod.periods(messages: events, scheduledStart: zero - 780, sprint: false, laps: laps).first
     let circuit = CircuitLayout(circuitKey: 152, name: "Las Vegas", trackPoints: [
         [2105, -575, 0], [2155, -516, 0], [2273, -380, 0]
