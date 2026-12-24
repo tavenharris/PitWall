@@ -136,6 +136,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                             systemImage: "calendar",
                             description: Text("Sessions appear here after their scheduled end time.")
                         )
+                        .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 32)
                     } else if filteredSessions.isEmpty {
                         ContentUnavailableView(
@@ -143,6 +144,7 @@ public struct RaceHubView<Store: TelemetryStore, TimingContent: View>: View {
                             systemImage: "flag.checkered",
                             description: Text("Try another season year, filter pill, or search term.")
                         )
+                        .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 32)
                     } else {
                         LazyVGrid(
