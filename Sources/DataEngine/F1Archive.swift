@@ -164,6 +164,7 @@ final class F1ArchiveReplay {
     private(set) var stints: [F1Stint] = []
     private(set) var pits: [F1Pit] = []
     private(set) var positions: [F1Position] = []
+    private var decisions: [(date: Date, status: StewardStatus)] = []
     private(set) var control: [F1RaceControl] = []
     private(set) var start: Date
     let end: Date
@@ -202,7 +203,7 @@ final class F1ArchiveReplay {
                 let date = (item["Utc"] as? String).flatMap(F1DateParser.parse) ?? origin + row.offset
                 control.append(.init(date: date, lapNumber: item["Lap"] as? Int, category: item["Category"] as? String,
                                      flag: item["Flag"] as? String, scope: item["Scope"] as? String,
-                                     sector: item["Sector"] as? Int, driverNumber: (item["RacingNumber"] as? String).flatMap(Int.init),
+                                     sector: item["Sector"] as? Int, driverNumber: item["RacingNumber"] as? Int ?? (item["RacingNumber"] as? String).flatMap(Int.init),
                                      message: text))
             }
         }
@@ -222,6 +223,14 @@ final class F1ArchiveReplay {
             rows(topic).map { (topic, $0) }
         }.sorted { $0.1.offset < $1.1.offset }
         guard events.contains(where: { $0.topic == "TimingData" }) else { throw F1Archive.Failure.missing("timing") }
+        var status = StewardStatus()
+        for event in control {
+            guard let text = event.message else { continue }
+            status.apply(text, driver: event.driverNumber)
+            if status != (decisions.last?.status ?? StewardStatus()) {
+                decisions.append((event.date, status))
+            }
+        }
         try index(session)
     }
 
@@ -341,6 +350,7 @@ final class F1ArchiveReplay {
                               tireCompound: direct.tireCompound, miniSectors: direct.miniSectors,
                               flagStatus: base.flagStatus == .chequered || board.state["TrackStatus"] == nil
                                 ? base.flagStatus : direct.flagStatus,
-                              sectorFlags: base.sectorFlags, activeMessages: base.activeMessages)
+                              sectorFlags: base.sectorFlags, activeMessages: base.activeMessages,
+                              stewards: decisions.last { $0.date <= date }?.status ?? .init())
     }
 }

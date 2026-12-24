@@ -40,6 +40,24 @@ import PitWallShared
         #expect(snapshot.tireCompound[3]?.compound == .soft)
     }
 
+    @Test func timingBadges() throws {
+        let feed = F1LiveTiming()
+        try feed.receive(Data(initial.utf8), now: now)
+        #expect(feed.snapshot(at: now).fastestLapDriver == 3)
+        try feed.update("TimingData", ["Lines": ["1": ["BestLapTime": ["Value": "1:33.200"]]]])
+        try feed.update("RaceControlMessages", ["Messages": [
+            ["Message": "CAR 3 UNDER INVESTIGATION"],
+            ["Message": "CAR 1 NOTED - TRACK LIMITS"]
+        ] + Array(repeating: ["Message": "TRACK CLEAR"], count: 22)])
+        let board = feed.snapshot(at: now)
+        #expect(board.fastestLapDriver == 1)
+        #expect(board.stewards.investigations == [3])
+        try feed.update("RaceControlMessages", ["Messages": ["24": ["Message": "CAR 3 - NO FURTHER ACTION"]]])
+        try feed.update("TimingData", ["Lines": ["1": ["KnockedOut": true]]])
+        #expect(feed.snapshot(at: now).stewards == StewardStatus())
+        #expect(feed.snapshot(at: now).fastestLapDriver == 3)
+    }
+
     @Test func delayedChanges() throws {
         let feed = F1LiveTiming()
         try feed.receive(Data(initial.utf8), now: now)

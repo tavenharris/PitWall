@@ -9,6 +9,7 @@ final class F1LiveTiming {
     var state: Object = [:]
     private var history: [TimingSnapshot] = []
     private var dirty = true
+    private var stewards = StewardStatus()
     private(set) var subscribedAt: Date?
     var drivers: [DriverInfo] = []
     var session: SessionSummary?
@@ -108,6 +109,14 @@ final class F1LiveTiming {
         state[topic] = merge(state[topic], value)
         dirty = true
         switch topic {
+        case "RaceControlMessages":
+            // Rebuild on message changes so sparse corrections replace earlier decisions.
+            stewards = StewardStatus()
+            for row in values(Self.object(state[topic])["Messages"]) {
+                if let text = row["Message"] as? String {
+                    stewards.apply(text, driver: int(row["RacingNumber"]))
+                }
+            }
         case "SessionInfo":
             let previous = session?.sessionKey
             loadSessionInfo()
@@ -244,6 +253,44 @@ final class F1LiveTiming {
                               totalLaps: int(count["TotalLaps"]) ?? 0, positions: entries.sorted { $0.position < $1.position },
                               tireCompound: tires, miniSectors: minis,
                               flagStatus: lastStatus == "Finished" ? .chequered : flags[status] ?? .green,
-                              activeMessages: messages)
+                              activeMessages: messages, stewards: stewards)
+    }
+}
+
+extension StewardStatus {
+    mutating func apply(_ message: String, driver: Int?) {
+        let text = message.uppercased()
+        let cleared = ["NO FURTHER ACTION", "NO ACTION", "NO INVESTIGATION", "NO PENALTY",
+                       "WARNING", "REPRIMAND"].contains { text.contains($0) }
+        let penalty = text.contains("PENALTY") || text.contains("DRIVE THROUGH") || text.contains("DRIVE-THROUGH")
+        let investigating = text.contains("UNDER INVESTIGATION") || text.contains("WILL BE INVESTIGATED")
+        guard cleared || penalty || investigating else { return }
+
+        // FIA often omits RacingNumber and lists both cars in the incident description.
+        var numbers = Set<Int>()
+        for match in text.matches(of: /\bCARS?\s+#?([0-9]{1,2})\b/) {
+            if let number = Int(match.1) { numbers.insert(number) }
+        }
+        for match in text.matches(of: /\bCARS?\s+#?[0-9]+(?:\s*\([A-Z]+\))?\s*(?:AND|&|,)\s*#?([0-9]{1,2})\b/) {
+            if let number = Int(match.1) { numbers.insert(number) }
+        }
+        if let driver { numbers.insert(driver) }
+
+        if cleared {
+            investigations.subtract(numbers)
+        } else if investigating {
+            investigations.formUnion(numbers)
+        } else if penalty && !text.contains("POTENTIAL") && !text.contains("POSSIBLE") {
+            // A collision notice can name the other car after the penalised driver.
+            let recipient = text.firstMatch(of: /\bFOR CAR\s+#?([0-9]{1,2})\b/).flatMap { Int($0.1) }
+                ?? driver ?? (numbers.count == 1 ? numbers.first : nil)
+            guard let recipient else { return }
+            if ["SERVED", "RESCINDED", "CANCELLED", "WITHDRAWN", "OVERTURNED"].contains(where: { text.contains($0) }) {
+                penalties.remove(recipient)
+            } else {
+                investigations.subtract(numbers)
+                penalties.insert(recipient)
+            }
+        }
     }
 }

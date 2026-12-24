@@ -76,12 +76,16 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
             } else {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 5) {
+                        let fastest = store.timingSnapshot.fastestLapDriver
                         ForEach(orderedEntries) { entry in
                             let rowDriver = store.driver(for: entry.driverNumber)
                             let isOnboardOpen = rowDriver.map { openOnboardAcronyms.contains($0.acronym.uppercased()) } ?? false
                             TimingTowerRow(
                                 entry: entry,
                                 driver: rowDriver,
+                                fastest: fastest == entry.driverNumber,
+                                investigating: store.timingSnapshot.stewards.investigations.contains(entry.driverNumber),
+                                penalized: store.timingSnapshot.stewards.penalties.contains(entry.driverNumber),
                                 tire: store.timingSnapshot.tireCompound[entry.driverNumber],
                                 miniSectors: store.timingSnapshot.miniSectors[entry.driverNumber] ?? [],
                                 numericInterval: store.timingSnapshot.intervals[entry.driverNumber] ?? nil,
@@ -308,7 +312,7 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
                 .frame(width: 26, alignment: .center)
 
             Text("DRIVER")
-                .frame(width: 108, alignment: .leading)
+                .frame(width: 132, alignment: .leading)
 
             gapToggle
 
@@ -437,6 +441,9 @@ public struct TimingTowerView<Store: TelemetryStore>: View {
 private struct TimingTowerRow: View {
     let entry: DriverTimingEntry
     let driver: DriverInfo?
+    let fastest: Bool
+    let investigating: Bool
+    let penalized: Bool
     let tire: TireInfo?
     let miniSectors: [[MiniSectorStatus]]
     let numericInterval: TimeInterval?
@@ -523,21 +530,42 @@ private struct TimingTowerRow: View {
                     .frame(width: 26, height: 26)
                     .accessibilityHidden(true)
 
-                    // Driver acronym + PIT / Checkered badge
                     HStack(spacing: 4) {
                         Text(driver?.acronym ?? "#\(entry.driverNumber)")
                             .font(.race(15))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
 
-                        if entry.isFinished && !entry.isRetired {
-                            CheckeredFlagBadge(columns: 4, rows: 2, size: CGSize(width: 20, height: 10))
-                                .accessibilityLabel("Finished")
-                        } else if entry.isInPit && !entry.isRetired {
-                            statusTag("PIT", color: PitWallPalette.pitCyan)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 3) {
+                                if fastest {
+                                    Image(systemName: "stopwatch.fill")
+                                        .foregroundStyle(PitWallPalette.fastestPurple)
+                                        .help("Fastest lap")
+                                }
+                                if investigating {
+                                    Image(systemName: "magnifyingglass")
+                                        .foregroundStyle(.yellow)
+                                        .help("Under investigation")
+                                }
+                                if penalized {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.red)
+                                        .help("Penalty")
+                                }
+                            }
+                            .font(.system(size: 12, weight: .bold))
+
+                            if entry.isFinished && !entry.isRetired {
+                                CheckeredFlagBadge(columns: 4, rows: 2, size: CGSize(width: 20, height: 10))
+                            } else if entry.isInPit && !entry.isRetired {
+                                statusTag("PIT", color: PitWallPalette.pitCyan)
+                            }
                         }
+                        .fixedSize()
                     }
-                    .frame(width: 70, alignment: .leading)
+                    .frame(width: 94, alignment: .leading)
 
                     // Gap / Interval readout
                     Text(timingReadout)
@@ -678,6 +706,9 @@ private struct TimingTowerRow: View {
     private var rowAccessibilityLabel: String {
         var name = driver?.fullName ?? "Driver \(entry.driverNumber)"
         if let team = driver?.teamName, !team.isEmpty { name += ", " + team }
+        if fastest { name += ", fastest lap" }
+        if investigating { name += ", under investigation" }
+        if penalized { name += ", penalty" }
         if entry.isRetired { return "Position \(entry.position), \(name), out" }
         let finishSuffix = entry.isFinished ? ", finished" : ""
         let gapDesc = "\(gapMode == .best ? "best lap" : gapMode == .gap ? "gap" : "interval") \(timingReadout)"

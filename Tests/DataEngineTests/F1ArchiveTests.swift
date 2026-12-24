@@ -34,6 +34,10 @@ struct F1ArchiveTests {
             "Heartbeat": stream(#"00:12:29.508{"Utc":"2026-11-21T04:00:02.092Z"}"#),
             "SessionStatus": stream(#"00:12:29.508{"Status":"Started"}"#),
             "DriverList": stream(#"00:00:01.000{"3":{"Tla":"VER"},"1":{"Tla":"NOR"}}"#),
+            "RaceControlMessages": stream(
+                #"00:12:49.508{"Messages":[{"Message":"INCIDENT INVOLVING CARS 3 (VER) AND 1 (NOR) UNDER INVESTIGATION"}]}"#,
+                #"00:13:39.508{"Messages":{"1":{"Message":"5 SECOND TIME PENALTY FOR CAR 1 (NOR) - COLLISION WITH CAR 3 (VER)"}}}"#,
+                #"00:15:39.508{"Messages":{"2":{"Message":"TIME PENALTY SERVED","RacingNumber":1}}}"#),
             "TimingData": stream(
                 #"00:12:29.508{"Lines":{"3":{"Position":"1"},"1":{"Position":"2","GapToLeader":"+0.130","IntervalToPositionAhead":{"Value":"+0.130"}}}}"#,
                 #"00:13:59.508{"Lines":{"3":{"NumberOfLaps":1,"LastLapTime":{"Value":"1:30.000"}}}}"#,
@@ -48,6 +52,12 @@ struct F1ArchiveTests {
             replay.snapshot(at: start + seconds, base: .empty, period: nil)
         }
         #expect(board(10).positions.last?.gapToLeader == "+0.130")
+        #expect(board(40).stewards.investigations == [1, 3])
+        #expect(board(100).stewards.penalties == [1])
+        #expect(board(100).stewards.investigations.isEmpty)
+        #expect(board(230).stewards.penalties.isEmpty)
+        #expect(board(40).stewards.investigations == [1, 3])
+        #expect(board(10).stewards == StewardStatus())
         #expect(board(100).positions.last?.gapToLeader == "+1.234")
         #expect(board(100).positions.last?.intervalText == "+1.234")
         #expect(board(100).positions.last?.isRetired == true)

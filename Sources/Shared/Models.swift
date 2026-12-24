@@ -454,6 +454,13 @@ public struct RaceControlMessage: Codable, Hashable, Sendable, Identifiable {
 
 // MARK: - Timing Snapshot
 
+public struct StewardStatus: Codable, Hashable, Sendable {
+    public var investigations = Set<Int>()
+    public var penalties = Set<Int>()
+
+    public init() {}
+}
+
 public struct TimingSnapshot: Codable, Hashable, Sendable {
     public let qualifyingPhase: String?
     public let qualifyingParticipants: Set<Int>?
@@ -484,6 +491,14 @@ public struct TimingSnapshot: Codable, Hashable, Sendable {
     public let sectorFlags: [Int: TrackFlagStatus]
     /// Recent FIA Race Control messages, newest first.
     public let activeMessages: [RaceControlMessage]
+    public let stewards: StewardStatus
+
+    public var fastestLapDriver: Int? {
+        positions.filter { row in
+            guard let time = row.bestLapTime, time.isFinite, time > 0 else { return false }
+            return qualifyingParticipants?.contains(row.driverNumber) ?? true
+        }.min { ($0.bestLapTime ?? .infinity) < ($1.bestLapTime ?? .infinity) }?.driverNumber
+    }
 
     public init(
         qualifyingPhase: String? = nil,
@@ -498,7 +513,8 @@ public struct TimingSnapshot: Codable, Hashable, Sendable {
         miniSectors: [Int: [[MiniSectorStatus]]] = [:],
         flagStatus: TrackFlagStatus = .green,
         sectorFlags: [Int: TrackFlagStatus] = [:],
-        activeMessages: [RaceControlMessage] = []
+        activeMessages: [RaceControlMessage] = [],
+        stewards: StewardStatus = .init()
     ) {
         self.qualifyingPhase = qualifyingPhase
         self.qualifyingParticipants = qualifyingParticipants
@@ -513,6 +529,7 @@ public struct TimingSnapshot: Codable, Hashable, Sendable {
         self.flagStatus = flagStatus
         self.sectorFlags = sectorFlags
         self.activeMessages = activeMessages
+        self.stewards = stewards
     }
 
     public static let empty = TimingSnapshot()
