@@ -36,6 +36,7 @@
 		A8C37A54AA6347AC71DC3B46 /* PitWallFormula.md in Resources */ = {isa = PBXBuildFile; fileRef = C99508F6F859BC8E9E6C734C /* PitWallFormula.md */; };
 		AF42DC11B777B81F01948F47 /* PitWallSpatialApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 866DA785250489B816A58282 /* PitWallSpatialApp.swift */; };
 		C3D8105CA291BD6AD849C573 /* Shaka-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = E0A29FC96E3AC61AC5C79357 /* Shaka-LICENSE.txt */; };
+		C5500A4E57DB0359AD449DEB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 90E333AE5BA5920DD66F566B /* Assets.xcassets */; };
 		C640F9CACBBA05C4BB1BB185 /* RaceGraphsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BED57AA262E9580316723E2 /* RaceGraphsView.swift */; };
 		DA5F7FCAE67688ED70DA22BB /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B351E1AC6FC0F5B24234BA58 /* SettingsView.swift */; };
 		E216AD0318365FFE50CFB2D2 /* VideoWindowLauncherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B6C1E3CD571FCBABC4F1BA9 /* VideoWindowLauncherView.swift */; };
@@ -67,6 +68,7 @@
 		788A63F5BF938F4616E8CA65 /* ChakraPetch-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ChakraPetch-SemiBold.ttf"; sourceTree = "<group>"; };
 		7E055866F1FC04B7D2FAE9B1 /* TrackMeshBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackMeshBuilder.swift; sourceTree = "<group>"; };
 		866DA785250489B816A58282 /* PitWallSpatialApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitWallSpatialApp.swift; sourceTree = "<group>"; };
+		90E333AE5BA5920DD66F566B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		924F2EAEE62EBBA76F60E051 /* AVPlayerFallbackBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AVPlayerFallbackBackend.swift; sourceTree = "<group>"; };
 		9BC6A01A9089EAA03AB30873 /* F1TVSessionAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = F1TVSessionAuth.swift; sourceTree = "<group>"; };
 		9C4292ED639F5873639BE434 /* ReplayProbeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplayProbeView.swift; sourceTree = "<group>"; };
@@ -193,6 +195,7 @@
 		FEA8BDE6CEA48585A1F8FC10 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				90E333AE5BA5920DD66F566B /* Assets.xcassets */,
 				0EBCCC1D0607F4453ADDED5F /* ChakraPetch-Bold.ttf */,
 				1C91CA3070589DC9D09E3050 /* ChakraPetch-BoldItalic.ttf */,
 				B406F01FF85E23761CD2C425 /* ChakraPetch-OFL.txt */,
@@ -273,6 +276,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C5500A4E57DB0359AD449DEB /* Assets.xcassets in Resources */,
 				2C24A5D6E4B4671A5FAB094B /* ChakraPetch-Bold.ttf in Resources */,
 				F4021C6F374DBF867FE93D37 /* ChakraPetch-BoldItalic.ttf in Resources */,
 				25BDACCFF8E22297894165F0 /* ChakraPetch-OFL.txt in Resources */,
