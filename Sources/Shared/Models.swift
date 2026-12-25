@@ -247,7 +247,7 @@ public enum TrackFlagStatus: String, Codable, Hashable, Sendable {
     case red = "RED"
     case chequered = "CHEQUERED"
 
-    public static func from(flag flag: String?, category: String?, message: String? = nil) -> TrackFlagStatus {
+    public static func from(flag: String?, category: String?, message: String? = nil) -> TrackFlagStatus {
         let f = (flag ?? "").uppercased()
         let c = (category ?? "").uppercased()
         let m = (message ?? "").uppercased()

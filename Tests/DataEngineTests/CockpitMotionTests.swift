@@ -65,3 +65,12 @@ func cockpitTrackHeading() throws {
     #expect(direction([0,10,0], speed: 0) == nil)
     #expect(direction([0,1000,0]) == nil)
 }
+
+@Test("Cockpit keeps rear wing closed when DRS is disabled for 2026+ seasons")
+func cockpitNoDRSFor2026() {
+    let now = Date()
+    let drsActive = TelemetryFrame(timestamp: now, driverNumber: 3, position: .zero,
+                                   speed: 318, gear: 8, throttle: 100, brake: 0, drs: 12, rpm: 11800)
+    #expect(CockpitMotion(samples: [drsActive], points: [], at: now, hasDRS: true).wingOpen)
+    #expect(!CockpitMotion(samples: [drsActive], points: [], at: now, hasDRS: false).wingOpen)
+}

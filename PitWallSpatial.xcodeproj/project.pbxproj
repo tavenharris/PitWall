@@ -31,7 +31,6 @@
 		8C029D32CF2AB90E30CBD965 /* SpatialTrackHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C35E7ED6E41288E28625463 /* SpatialTrackHelpers.swift */; };
 		965E977833AD1983A87BE8F1 /* F1TVSessionAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC6A01A9089EAA03AB30873 /* F1TVSessionAuth.swift */; };
 		9710BF46ABB4952BB407024B /* ReplayProbeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4292ED639F5873639BE434 /* ReplayProbeView.swift */; };
-		98F7ABF8CB841D8C998C2CF8 /* SampleRaceData.json in Resources */ = {isa = PBXBuildFile; fileRef = D36ED98A27DCCA118448D57D /* SampleRaceData.json */; };
 		998CF8CA9F7387C363759D7B /* TimingTowerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA496DEF2AF552C992749F3 /* TimingTowerView.swift */; };
 		A8C37A54AA6347AC71DC3B46 /* PitWallFormula.md in Resources */ = {isa = PBXBuildFile; fileRef = C99508F6F859BC8E9E6C734C /* PitWallFormula.md */; };
 		AF42DC11B777B81F01948F47 /* PitWallSpatialApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 866DA785250489B816A58282 /* PitWallSpatialApp.swift */; };
@@ -81,7 +80,6 @@
 		BFF5789EC6D1CB1E39BA16D9 /* DriverCockpitVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverCockpitVolume.swift; sourceTree = "<group>"; };
 		C1D6C76BAA63BB1C10225A4A /* TeamLogos.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TeamLogos.xcassets; sourceTree = "<group>"; };
 		C99508F6F859BC8E9E6C734C /* PitWallFormula.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = PitWallFormula.md; sourceTree = "<group>"; };
-		D36ED98A27DCCA118448D57D /* SampleRaceData.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = SampleRaceData.json; sourceTree = "<group>"; };
 		E0A29FC96E3AC61AC5C79357 /* Shaka-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Shaka-LICENSE.txt"; sourceTree = "<group>"; };
 		ED0285FC934AB81B71A25341 /* TabletopTrackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabletopTrackView.swift; sourceTree = "<group>"; };
 		FB7598F20544361BB4745859 /* SyncControlOrnamentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncControlOrnamentView.swift; sourceTree = "<group>"; };
@@ -203,7 +201,6 @@
 				C99508F6F859BC8E9E6C734C /* PitWallFormula.md */,
 				A51B1CCD8822AC8812426FC3 /* PitWallFormula.usdz */,
 				4A08DCA3EA5C1E3FDEFA313F /* PitWallReplay.js */,
-				D36ED98A27DCCA118448D57D /* SampleRaceData.json */,
 				E0A29FC96E3AC61AC5C79357 /* Shaka-LICENSE.txt */,
 				B44C34C3C2ED06DB83F72F04 /* shaka-player.compiled.js */,
 				C1D6C76BAA63BB1C10225A4A /* TeamLogos.xcassets */,
@@ -284,7 +281,6 @@
 				A8C37A54AA6347AC71DC3B46 /* PitWallFormula.md in Resources */,
 				2D9B6DB19C168B61A53E3E69 /* PitWallFormula.usdz in Resources */,
 				F5D0354D819963EA92D30EFB /* PitWallReplay.js in Resources */,
-				98F7ABF8CB841D8C998C2CF8 /* SampleRaceData.json in Resources */,
 				C3D8105CA291BD6AD849C573 /* Shaka-LICENSE.txt in Resources */,
 				67D39EA9A8007837FA6221B9 /* TeamLogos.xcassets in Resources */,
 				0A3864681B2B6E976813EFE8 /* shaka-player.compiled.js in Resources */,

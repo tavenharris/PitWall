@@ -184,7 +184,14 @@ public final class LiveTelemetryStore: TelemetryStore {
         let points = [-0.8, -0.4, 0.0].compactMap {
             ringBuffer.interpolatedPosition(for: driver, at: time.addingTimeInterval($0))
         }
-        return CockpitMotion(samples: samples, points: points, at: time, rotationDegrees: circuit?.rotation ?? 0)
+        let hasDRS = (selectedSession?.year ?? 2025) < 2026
+        return CockpitMotion(
+            samples: samples,
+            points: points,
+            at: time,
+            rotationDegrees: circuit?.rotation ?? 0,
+            hasDRS: hasDRS
+        )
     }
 
     public func driver(for driverNumber: Int) -> DriverInfo? {

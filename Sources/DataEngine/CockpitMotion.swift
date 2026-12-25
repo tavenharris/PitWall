@@ -14,7 +14,13 @@ public struct CockpitMotion: Sendable {
 
     public init() {}
 
-    init(samples: [TelemetryFrame], points: [SIMD3<Float>], at time: Date, rotationDegrees: Float = 0) {
+    init(
+        samples: [TelemetryFrame],
+        points: [SIMD3<Float>],
+        at time: Date,
+        rotationDegrees: Float = 0,
+        hasDRS: Bool = true
+    ) {
         guard let current = samples.last, time.timeIntervalSince(current.timestamp) < 0.75 else { return }
         rpm = current.rpm
         speed = Float(current.speed) / 3.6
@@ -28,7 +34,8 @@ public struct CockpitMotion: Sendable {
                 heading = atan2(-delta.x, delta.y) + rotationDegrees * .pi / 180
             }
         }
-        wingOpen = [10, 12, 14].contains(current.drs)
+        // DRS was removed for the 2026 F1 regulations.
+        wingOpen = hasDRS && [10, 12, 14].contains(current.drs)
         let gravity: Float = 9.80665
         if let before = samples.last(where: { current.timestamp.timeIntervalSince($0.timestamp) >= 0.35 }) {
             let dt = Float(current.timestamp.timeIntervalSince(before.timestamp))
