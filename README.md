@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/app-icon.png" width="128" height="128" alt="PitWall App Icon" />
+</p>
+
 # PitWall (PitWallSpatial)
 
 A visionOS spatial racing telemetry, timing, and multi-stream broadcast companion built with SwiftUI, RealityKit, and Swift 6.
